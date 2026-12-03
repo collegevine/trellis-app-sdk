@@ -690,6 +690,35 @@ if (meta.has_more) { /* fetch page 2 */ }
 listed, and the per-mission functions reject them with 422
 `unsupported_mission`.
 
+### Segments
+
+`createSegmentFromEmails` saves a segment that selects every constituent who
+holds one of the given addresses, under any of their email tags. Its `uid` is
+the `segmentUid` of a mission. It needs an authenticated deployment and an
+operator with the `user` platform role at the school. The operator and the App
+must both be allowed to read every email property of constituents.
+
+```ts
+import { createSegmentFromEmails, TrellisAppApiError } from "@collegevine/trellis-app-sdk"
+
+const emails = ["frodo@shire.example", "sam@shire.example"]
+try {
+  const segment = await createSegmentFromEmails({ name: "Deposit outreach", emails })
+  if (segment.constituent_count < emails.length) { /* some matched nobody */ }
+} catch (err) {
+  if (err instanceof TrellisAppApiError && err.status === 422) {
+    // err.body.details.invalid_emails: { count, examples }
+  }
+  throw err
+}
+```
+
+The SDK sends `name` and `emails` as given and does not validate them. The API
+trims, lowercases and de-duplicates the addresses, and accepts 1 to 7500 of
+them. An address that no constituent holds is not an error. Names are unique
+within the school: a taken name fails with 409 `conflict`. The call is never
+retried, because repeating a request that did save fails with that 409.
+
 ### Database
 
 Apps deployed with a database get a private Postgres schema and a
@@ -775,6 +804,24 @@ If the files run in parallel, a task mission creates a task on the host agent
 while the Tasks suite is checking that a rejected create added no task. The
 permission tests skip when the fixture lacks the `no_team` or
 `property_granted` actor.
+
+The Segments suite (`e2e/segments.test.mjs`) reads environment variables
+instead of a fixture, and loads `.env.app-email-list-segments` at this repo's
+root when it exists (it is gitignored). It needs `TRELLIS_E2E_ACCESS_TOKEN`, a `tau_` token of a staff
+member with the `user` role, and `TRELLIS_E2E_DEPLOYMENT_SECRET`, the `tas_`
+secret of that token's App. The staff member and the App must both be allowed
+to read every email property of constituents. The header of the file lists the
+optional variables; the tests that need one skip without it. With
+`TRELLIS_E2E_MISSION_TEAM_ID` the suite also launches a workflow mission
+against a new segment, then pauses and deletes it; it refuses unless the
+sender's domain ends in `.invalid` and the addresses cannot receive mail. Set
+`TRELLIS_E2E_KEEP_MISSION` to leave that mission live. The API cannot
+delete a segment, so every run leaves its segments behind and the suite runs
+only against `http://localhost`.
+
+```bash
+npm run test:e2e:segments
+```
 
 The Rails test also posts a foreign `product_id` and expects Rails to ignore it.
 The SDK cannot send that field, so `src/missions.test.ts` checks that request

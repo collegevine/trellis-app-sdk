@@ -151,5 +151,8 @@ export type {
   WorkflowMissionFields
 } from "./missions.js"
 
+export { createSegmentFromEmails } from "./segments.js"
+export type { CreatedSegment, CreateSegmentFromEmailsInput } from "./segments.js"
+
 export { Logger } from "./logging.js"
 export type { AppLogLine, LogLevel } from "./logging.js"

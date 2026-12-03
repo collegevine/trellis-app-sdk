@@ -58,6 +58,7 @@
     "test:e2e:tasks": "npm run build && node --test e2e/tasks.test.mjs",
     "test:e2e:missions": "npm run build && node --test e2e/missions.test.mjs",
     "test:e2e:tasks-missions": "npm run build && node --test --test-concurrency=1 e2e/tasks.test.mjs e2e/missions.test.mjs",
+    "test:e2e:segments": "npm run build && node --env-file-if-exists=.env.app-email-list-segments --test e2e/segments.test.mjs",
     "test:watch": "vitest",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
