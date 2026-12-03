@@ -1,10 +1,7 @@
 import { request, requireAuthenticatedMode } from "./http.js"
 
-/**
- * A segment's id, name, creation time and size. It leaves out the filter,
- * which for a segment built from emails is thousands of addresses.
- */
-export interface SegmentSummary {
+/** A segment, as the create call returns it. */
+export interface Segment {
   uid: string
   name: string
   /** ISO-8601. */
@@ -57,9 +54,9 @@ const OPERATION = "Segments"
  */
 export async function createSegmentFromEmails(
   input: CreateSegmentFromEmailsInput
-): Promise<SegmentSummary> {
+): Promise<Segment> {
   requireAuthenticatedMode(OPERATION)
-  return request<SegmentSummary>("segments/from-emails", {
+  return request<Segment>("segments/from-emails", {
     method: "POST",
     body: { name: input.name, emails: input.emails }
   })

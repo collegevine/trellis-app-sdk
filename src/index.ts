@@ -123,7 +123,7 @@ export type {
 } from "./missions.js"
 
 export { createSegmentFromEmails } from "./segments.js"
-export type { CreateSegmentFromEmailsInput, SegmentSummary } from "./segments.js"
+export type { CreateSegmentFromEmailsInput, Segment } from "./segments.js"
 
 export { Logger } from "./logging.js"
 export type { AppLogLine, LogLevel } from "./logging.js"
