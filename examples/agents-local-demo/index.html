@@ -6,86 +6,12 @@
     <meta name="theme-color" content="#f7f8f4">
     <meta name="description" content="Run and explore a local Trellis agent conversation.">
     <title>Trellis Agent Demo</title>
+    <link rel="stylesheet" href="/agent-ui.css">
     <link rel="stylesheet" href="/styles.css">
     <script type="module" src="/app.js"></script>
   </head>
   <body>
-    <div class="workspace">
-      <aside class="sidebar" id="sidebar" aria-label="Conversation navigation">
-        <a class="wordmark" href="/" aria-label="Trellis Agent Demo home">
-          <span class="wordmark-icon" aria-hidden="true"></span>
-          <span>Trellis<span class="wordmark-caption">Agent demo</span></span>
-        </a>
-        <button id="new-conversation" class="button new-button" type="button"><span aria-hidden="true">+</span> New conversation</button>
-        <div class="conversations">
-          <h2>Conversations</h2>
-          <nav id="conversation-list" aria-label="Saved conversations"></nav>
-        </div>
-        <div class="environment">
-          <span class="environment-dot" aria-hidden="true"></span>
-          <div><strong>Local pilot</strong><p>Scripted model · Synthetic records</p></div>
-        </div>
-      </aside>
-      <main class="main-pane">
-        <header class="chat-header">
-          <div class="header-title">
-            <button id="toggle-sidebar" class="icon-button sidebar-toggle" type="button" aria-label="Toggle conversations" aria-expanded="false" aria-controls="sidebar"><span aria-hidden="true">☰</span></button>
-            <div>
-              <h1 id="conversation-title">New conversation</h1>
-              <p id="conversation-status" class="conversation-status" aria-live="polite"></p>
-            </div>
-          </div>
-          <div class="header-actions">
-            <button id="refresh-history" class="icon-button" type="button" title="Refresh history" aria-label="Refresh history"><span aria-hidden="true">↻</span></button>
-            <button id="close-conversation" class="button subtle-button" type="button" disabled>Close chat</button>
-          </div>
-        </header>
-        <div id="chat-scroll" class="chat-scroll">
-          <div class="chat-content">
-            <section id="welcome" class="welcome" aria-labelledby="welcome-title">
-              <span class="welcome-mark" aria-hidden="true">✳</span>
-              <h2 id="welcome-title">Try an agent conversation</h2>
-              <p>Send a message or try a workflow below.</p>
-              <div id="sample-prompts" class="sample-prompts">
-                <button class="sample-card" data-prompt="Show the seeded record" type="button">
-                  <span class="sample-icon" aria-hidden="true">◎</span>
-                  <strong>Show the seeded record</strong>
-                  <span>Read a record through protected MCP.</span>
-                </button>
-                <button class="sample-card" data-prompt="Ask me which campus to use" type="button">
-                  <span class="sample-icon" aria-hidden="true">?</span>
-                  <strong>Ask me which campus to use</strong>
-                  <span>Answer a question and resume the turn.</span>
-                </button>
-                <button class="sample-card" data-prompt="Run a long task" type="button">
-                  <span class="sample-icon" aria-hidden="true">◷</span>
-                  <strong>Run a long task</strong>
-                  <span>Try canceling an active execution.</span>
-                </button>
-              </div>
-            </section>
-            <div id="history-controls" class="history-controls" hidden>
-              <button id="load-older" class="button subtle-button" type="button" hidden>Load older messages</button>
-            </div>
-            <section id="transcript" class="transcript" role="log" aria-label="Conversation messages" aria-live="polite"></section>
-            <section id="input-requests" class="input-requests" aria-label="Requests for your input" hidden></section>
-          </div>
-        </div>
-        <footer class="composer-area">
-          <div class="composer-wrap">
-            <p id="error-message" class="error-message" role="alert" hidden></p>
-            <div id="closed-message" class="closed-message" hidden>Conversation closed. You can still read its history.</div>
-            <div id="quick-actions" class="quick-actions" aria-label="Try a workflow" hidden></div>
-            <form id="composer" class="composer">
-              <label class="visually-hidden" for="message">Message the agent</label>
-              <textarea id="message" name="message" rows="1" maxlength="16384" placeholder="Message the agent…" required></textarea>
-              <button id="cancel-turn" class="button cancel-button" type="button" hidden>Cancel turn</button>
-              <button id="send-message" class="button send-button" type="submit">Send <span aria-hidden="true">↑</span></button>
-            </form>
-          </div>
-        </footer>
-      </main>
-    </div>
+    <div id="app"></div>
     <noscript>This demo needs JavaScript to send messages and read conversation history.</noscript>
   </body>
 </html>

@@ -1,7 +1,5 @@
 import { readFile } from "node:fs/promises"
-import { fileURLToPath } from "node:url"
-import { build } from "esbuild"
-import { DemoError, serveLocalAgentDemo } from "../shared/local-agent-demo.mjs"
+import { buildAgentDemoClient, DemoError, serveLocalAgentDemo } from "../shared/local-agent-demo.mjs"
 
 const data = JSON.parse(await readFile(new URL("enrollment-data.json", import.meta.url), "utf8"))
 
@@ -48,16 +46,10 @@ function presentHistory(history) {
   }
 }
 
-const assistantBundle = new URL("../../dist/enrollment-admin-demo/assistant.js", import.meta.url)
-await build({
-  entryPoints: [fileURLToPath(new URL("assistant.jsx", import.meta.url))],
-  outfile: fileURLToPath(assistantBundle),
-  bundle: true,
-  format: "esm",
-  platform: "browser",
-  jsx: "automatic",
-  minify: true
-})
+const clientAssets = await buildAgentDemoClient(
+  new URL("assistant.jsx", import.meta.url),
+  new URL("../../dist/enrollment-admin-demo/assistant.js", import.meta.url)
+)
 
 await serveLocalAgentDemo({
   entrypoint: import.meta.url,
@@ -68,9 +60,8 @@ await serveLocalAgentDemo({
   assets: [
     ["/", ["index.html", "text/html; charset=utf-8"]],
     ["/dashboard.js", ["dashboard.js", "text/javascript; charset=utf-8"]],
-    ["/assistant.js", [assistantBundle, "text/javascript; charset=utf-8"]],
+    ...clientAssets,
     ["/dashboard.css", ["dashboard.css", "text/css; charset=utf-8"]],
-    ["/agent-ui.css", [import.meta.resolve("@collegevine/trellis-app-sdk/agent-ui.css"), "text/css; charset=utf-8"]],
     ["/panel.css", ["panel.css", "text/css; charset=utf-8"]],
     ["/enrollment-data.json", ["enrollment-data.json", "application/json; charset=utf-8"]]
   ]

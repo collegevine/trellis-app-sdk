@@ -2,8 +2,10 @@
 
 This browser demo uses the built SDK to submit turns to the synthetic Apps
 pilot, read results and conversation history, and respond to typed input. The
-browser only calls the local demo server. The server signs a fixture session
-and uses the SDK's existing authenticated Rails client.
+shared Agent UI Kit renders the chat, composer, and input cards. The demo owns
+conversation navigation and the workflow shortcuts. The browser only calls
+the local demo server, which signs a fixture session and uses the SDK's
+authenticated Rails client.
 
 ## Start the app
 
@@ -27,7 +29,7 @@ to use another port. The demo accepts connections on loopback only.
   the local synthetic data.
 - Choose **Ask me which campus to use**, select an answer, and watch the
   continuation appear in the conversation.
-- Choose **Run a long task**, then cancel while the turn is running.
+- Choose **Run a long task**, then use **Stop** while the turn is running.
 - Close the conversation to end the server-side session. You can still read
   its history or start a fresh conversation.
 

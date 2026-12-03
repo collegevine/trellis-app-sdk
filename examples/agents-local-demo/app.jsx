@@ -1,0 +1,421 @@
+import { createRoot } from "react-dom/client"
+import { AgentChat } from "@collegevine/trellis-app-sdk/agent-ui"
+
+const localKey = "trellis-agent-demo-conversations-v1"
+const pageSize = 15
+const workflows = [
+  { prompt: "Show the seeded record", description: "Read a synthetic record through protected MCP." },
+  { prompt: "Ask me which campus to use", description: "Answer a question and resume the turn." },
+  { prompt: "Run a long task", description: "Try stopping an active execution." }
+]
+const agent = { name: "Local agent", avatar: "✳" }
+const views = new Map()
+const storage = readStorage()
+const root = createRoot(document.getElementById("app"))
+let sidebarOpen = false
+let ready = false
+
+function readStorage() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(localKey))
+    if (Array.isArray(saved?.conversations)) return saved
+  } catch {
+    // Keep the current tab usable when local storage is disabled.
+  }
+  return { selected: "", conversations: [] }
+}
+
+function persist() {
+  try {
+    localStorage.setItem(localKey, JSON.stringify(storage))
+  } catch {
+    // The current browser session still has the conversation list in memory.
+  }
+}
+
+function openView(record) {
+  if (!views.has(record.id)) {
+    views.set(record.id, {
+      record,
+      entries: [],
+      requests: [],
+      retry: null,
+      focusExecutionId: "",
+      nextBefore: "",
+      paged: false,
+      busy: false,
+      refreshing: null,
+      historyLoaded: !record.historyId,
+      version: 0,
+      error: "",
+      refreshError: ""
+    })
+  }
+  return views.get(record.id)
+}
+
+function newConversation() {
+  const record = { id: crypto.randomUUID(), title: "New conversation", historyId: "", closed: false }
+  storage.conversations.unshift(record)
+  selectConversation(record)
+}
+
+function selectConversation(record) {
+  storage.selected = record.id
+  persist()
+  sidebarOpen = false
+  const view = openView(record)
+  render()
+  if (record.historyId) void refresh(view)
+}
+
+function currentView() {
+  return views.get(storage.selected)
+}
+
+class DemoApiError extends Error {
+  constructor(response, body) {
+    super(body?.message || body?.error || `Request failed (${response.status}).`)
+    this.status = response.status
+    this.retryAfter = response.headers.get("Retry-After")
+  }
+}
+
+async function api(path, { query: params, body } = {}) {
+  const query = new URLSearchParams()
+  for (const [key, value] of Object.entries(params || {})) {
+    if (value !== undefined && value !== "") query.set(key, value)
+  }
+  const suffix = query.size ? `?${query}` : ""
+  const headers = { Accept: "application/json" }
+  if (body) headers["Content-Type"] = "application/json"
+  const response = await fetch(`/api/${path}${suffix}`, {
+    method: body ? "POST" : "GET",
+    headers,
+    body: body ? JSON.stringify(body) : undefined,
+    cache: "no-store"
+  })
+  if (response.status === 204) return undefined
+  const result = await response.json().catch(() => null)
+  if (!response.ok) throw new DemoApiError(response, result)
+  if (!result) throw new Error("The local server returned an unreadable response.")
+  return result
+}
+
+function scoped(view, fields = {}) {
+  return { conversationId: view.record.id, historyId: view.record.historyId, ...fields }
+}
+
+function errorText(error) {
+  if (error.status === 429) {
+    const delay = Number(error.retryAfter)
+    return `The agent is busy. ${delay > 0 ? `Try again in ${delay} seconds.` : "Try again shortly."}`
+  }
+  if (error instanceof TypeError) return "Can’t reach the local server. Check that it’s running, then try again."
+  return error.message || "The request failed."
+}
+
+function isActive(entry) {
+  return entry?.output.status === "pending" || entry?.output.status === "running"
+}
+
+function activeEntry(view) {
+  return view.entries.find(isActive)
+}
+
+function mergePage(view, page) {
+  const newIds = new Set(page.entries.map(({ id }) => id))
+  view.entries = [...page.entries, ...view.entries.filter(({ id }) => !newIds.has(id))]
+  if (!view.paged) view.nextBefore = page.next_before ?? ""
+  view.record.historyId = page.history_id
+  view.record.closed = Boolean(page.closed_at)
+  if (view.record.title === "New conversation" && view.entries.length) {
+    view.record.title = createTitle(view.entries.at(-1).event.text)
+  }
+  persist()
+}
+
+async function loadRequests(view, summaries) {
+  const allowed = new Set(summaries.map(({ id }) => id))
+  const executions = [...new Set(summaries.map(({ execution_id }) => execution_id))]
+  const batches = await Promise.all(executions.map(async (executionId) => {
+    const requests = await api("input", { query: scoped(view, { executionId }) })
+    return requests
+      .filter((request) => request.status === "pending" && allowed.has(request.id))
+      .map((request) => ({ executionId, request }))
+  }))
+  return batches.flat()
+}
+
+async function refresh(view) {
+  const version = view.version
+  if (view.refreshing === version) return
+  view.refreshing = version
+  try {
+    const page = await api("history", { query: scoped(view, { limit: pageSize }) })
+    if (view.version !== version) return
+    const executionId = view.focusExecutionId || activeEntry(view)?.id || page.entries.find(isActive)?.id
+    mergePage(view, page)
+    const [execution, requests] = await Promise.all([
+      executionId && !view.record.closed
+        ? api("execution", { query: scoped(view, { executionId }) })
+        : undefined,
+      view.record.closed ? [] : loadRequests(view, page.pending_input_requests)
+    ])
+    if (view.version !== version) return
+    if (execution) {
+      view.entries = view.entries.map((entry) => entry.id === execution.id ? {
+        ...entry, output: { ...entry.output, ...execution, text: execution.result?.text ?? entry.output.text }
+      } : entry)
+      view.focusExecutionId = isActive({ output: execution }) ? execution.id : ""
+    }
+    view.requests = requests
+    view.refreshError = ""
+  } catch (error) {
+    if (view.version !== version) return
+    view.refreshError = error.status !== 404 || view.record.historyId ? errorText(error) : ""
+  } finally {
+    if (view.refreshing === version) {
+      view.refreshing = null
+      view.historyLoaded = true
+    }
+    render()
+  }
+}
+
+async function perform(view, action) {
+  if (view.busy) throw new Error("Wait for the current action to finish.")
+  view.busy = true
+  view.error = ""
+  view.version++
+  render()
+  try {
+    await action()
+  } catch (error) {
+    view.error = errorText(error)
+    throw error
+  } finally {
+    view.busy = false
+    render()
+  }
+}
+
+function createTitle(text) {
+  const words = text?.replace(/\s+/g, " ").trim()
+  if (!words) return "Agent conversation"
+  return words.length > 54 ? `${words.slice(0, 52).trimEnd()}…` : words
+}
+
+function queuedEntry(id, acceptedAt, text, kind = "app-request") {
+  return {
+    id,
+    accepted_at: acceptedAt,
+    event: { id, kind, text },
+    output: { status: "pending" }
+  }
+}
+
+async function submit(view, text) {
+  if (!text || view.record.closed || !view.historyLoaded || activeEntry(view)) {
+    throw new Error("This conversation can't accept a message right now.")
+  }
+  await perform(view, async () => {
+    if (view.retry?.text !== text) view.retry = { text, key: crypto.randomUUID() }
+    const receipt = await api("submit", { body: {
+      conversationId: view.record.id,
+      text,
+      idempotencyKey: view.retry.key
+    } })
+    if (view.record.historyId && view.record.historyId !== receipt.history_id) {
+      view.entries = []
+      view.requests = []
+      view.nextBefore = ""
+      view.paged = false
+    }
+    view.record.historyId = receipt.history_id
+    view.focusExecutionId = receipt.id
+    view.entries = [
+      queuedEntry(receipt.id, receipt.accepted_at, text),
+      ...view.entries.filter(({ id }) => id !== receipt.id)
+    ]
+    if (view.record.title === "New conversation") view.record.title = createTitle(text)
+    view.retry = null
+    persist()
+    render()
+    await refresh(view)
+  })
+}
+
+function respond(view, executionId, requestId, response) {
+  return perform(view, async () => {
+    const resolved = await api("respond", { body: scoped(view, { executionId, requestId, response }) })
+    view.requests = view.requests.filter(({ request }) => request.id !== requestId)
+    const continuation = resolved.continuation_execution_id
+    if (continuation && !view.entries.some(({ id }) => id === continuation)) {
+      view.focusExecutionId = continuation
+      view.entries = [queuedEntry(continuation, new Date().toISOString(), "", "user-input-response"), ...view.entries]
+    }
+    await refresh(view)
+  })
+}
+
+function loadEarlier(view) {
+  return perform(view, async () => {
+    const page = await api("history", { query: scoped(view, { before: view.nextBefore, limit: pageSize }) })
+    const existing = new Set(view.entries.map(({ id }) => id))
+    view.entries = [...view.entries, ...page.entries.filter(({ id }) => !existing.has(id))]
+    view.nextBefore = page.next_before ?? ""
+    view.paged = true
+  })
+}
+
+function cancel(view, executionId) {
+  return perform(view, async () => {
+    await api("cancel", { body: scoped(view, { executionId }) })
+    await refresh(view)
+  })
+}
+
+function close(view) {
+  return perform(view, async () => {
+    await api("close", { body: scoped(view) })
+    view.record.closed = true
+    view.focusExecutionId = ""
+    view.requests = []
+    persist()
+    await refresh(view)
+  })
+}
+
+const responseLabels = {
+  answered: "Answered the agent’s question.",
+  dismissed: "Dismissed the agent’s question.",
+  approved: "Approved the tool call.",
+  denied: "Denied the tool call."
+}
+
+function chatEntry(entry) {
+  if (entry.event.kind !== "user-input-response") return entry
+  const outcome = entry.event.input_request?.outcome
+  return { ...entry, event: { ...entry.event, text: responseLabels[outcome] ?? "Responded to the agent." } }
+}
+
+function ConversationPane({ view, selected }) {
+  const { record } = view
+  const sendDisabled = view.busy || !view.historyLoaded
+  const shortcuts = view.entries.length > 0 && !record.closed
+  return (
+    <div className="conversation-pane" hidden={!selected}>
+      {shortcuts && (
+        <div className="quick-actions" aria-label="Try a workflow">
+          {workflows.map(({ prompt, description }) => (
+            <button
+              className="trellis-agent-button"
+              key={prompt}
+              type="button"
+              title={description}
+              disabled={sendDisabled || Boolean(activeEntry(view))}
+              onClick={() => void submit(view, prompt).catch(() => {})}
+            >
+              {prompt}
+            </button>
+          ))}
+        </div>
+      )}
+      <AgentChat
+        agent={agent}
+        entries={view.entries.toReversed().map(chatEntry)}
+        inputRequests={view.requests}
+        closed={record.closed}
+        error={view.error || view.refreshError}
+        sendDisabled={sendDisabled}
+        suggestions={workflows.map(({ prompt }) => prompt)}
+        emptyState={!view.historyLoaded ? "Loading conversation…" : (
+          <div className="welcome">
+            <h3>Try an agent conversation</h3>
+            <p>Show the seeded record through protected MCP, answer an agent question, or stop a long task.</p>
+          </div>
+        )}
+        onSend={(text) => submit(view, text)}
+        onCancel={(executionId) => cancel(view, executionId)}
+        onLoadEarlier={view.nextBefore ? () => loadEarlier(view) : undefined}
+        onClose={record.historyId ? () => close(view) : undefined}
+        onRespond={(executionId, requestId, response) => respond(view, executionId, requestId, response)}
+      />
+    </div>
+  )
+}
+
+function Workspace({ view }) {
+  const { record } = view
+  function toggleSidebar() {
+    sidebarOpen = !sidebarOpen
+    render()
+  }
+  function refreshHistory() {
+    view.error = ""
+    render()
+    void refresh(view)
+  }
+  return (
+    <div className="workspace">
+      <aside className="sidebar" id="sidebar" data-open={sidebarOpen} aria-label="Conversation navigation">
+        <a className="wordmark" href="/" aria-label="Trellis Agent Demo home">
+          <span className="wordmark-icon" aria-hidden="true" />
+          <span>Trellis<span className="wordmark-caption">Agent demo</span></span>
+        </a>
+        <button className="button new-button" type="button" onClick={newConversation}>
+          <span aria-hidden="true">+</span> New conversation
+        </button>
+        <div className="conversations">
+          <h2>Conversations</h2>
+          <nav id="conversation-list" aria-label="Saved conversations">
+            {storage.conversations.map((saved) => (
+              <button key={saved.id} type="button" className="conversation-link" aria-current={saved.id === record.id} onClick={() => selectConversation(saved)}>
+                <span>{saved.title}</span>
+              </button>
+            ))}
+          </nav>
+        </div>
+        <div className="environment">
+          <span className="environment-dot" data-ready={ready} aria-hidden="true" />
+          <div><strong>Local pilot</strong><p>Scripted model · Synthetic records</p></div>
+        </div>
+      </aside>
+      <main className="main-pane">
+        <header className="chat-header">
+          <div className="header-title">
+            <button className="icon-button sidebar-toggle" type="button" aria-label="Toggle conversations" aria-expanded={sidebarOpen} aria-controls="sidebar" onClick={toggleSidebar}>
+              <span aria-hidden="true">☰</span>
+            </button>
+            <h1>{record.title}</h1>
+          </div>
+          <button className="icon-button" type="button" title="Refresh history" aria-label="Refresh history" disabled={view.busy || !record.historyId} onClick={refreshHistory}>
+            <span aria-hidden="true">↻</span>
+          </button>
+        </header>
+        {[...views.values()].map((savedView) => (
+          <ConversationPane key={savedView.record.id} view={savedView} selected={savedView === view} />
+        ))}
+      </main>
+    </div>
+  )
+}
+
+function render() {
+  root.render(<Workspace view={currentView()} />)
+}
+
+const selected = storage.conversations.find(({ id }) => id === storage.selected)
+if (selected) selectConversation(selected)
+else newConversation()
+
+void api("health").then(({ ok }) => {
+  ready = Boolean(ok)
+  render()
+}).catch(() => {})
+
+setInterval(() => {
+  const view = currentView()
+  if (!view.busy && !view.record.closed && activeEntry(view)) void refresh(view)
+}, 1000)

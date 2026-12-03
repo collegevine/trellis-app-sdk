@@ -1,7 +1,9 @@
 import { randomBytes } from "node:crypto"
 import { readFile } from "node:fs/promises"
 import { createServer } from "node:http"
-import { dirname, resolve } from "node:path"
+import { basename, dirname, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+import { build } from "esbuild"
 import {
   cancelAgentExecution,
   closeAgentConversation,
@@ -20,6 +22,24 @@ const SYNTHETIC_SCHOOL = "20000000-0000-4000-8000-000000000007"
 const MAX_BODY_BYTES = 128 * 1024
 const SESSION_SECONDS = 300
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"])
+
+export async function buildAgentDemoClient(entry, bundle) {
+  const outfile = fileURLToPath(bundle)
+  await build({
+    entryPoints: [fileURLToPath(entry)],
+    outfile,
+    bundle: true,
+    format: "esm",
+    platform: "browser",
+    jsx: "automatic",
+    minify: true
+  })
+  return [
+    [`/${basename(outfile)}`, [bundle, "text/javascript; charset=utf-8"]],
+    ["/agent-ui.css", [import.meta.resolve("@collegevine/trellis-app-sdk/agent-ui.css"), "text/css; charset=utf-8"]]
+  ]
+}
+
 export class DemoError extends Error {
   constructor(status, code, message) {
     super(message)
