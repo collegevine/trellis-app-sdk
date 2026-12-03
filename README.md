@@ -553,6 +553,35 @@ if (meta.has_more) { /* fetch page 2 */ }
 listed, and the per-mission functions reject them with 422
 `unsupported_mission`.
 
+### Segments
+
+`createSegmentFromEmails` saves a segment that selects every constituent who
+holds one of the given addresses, under any of their email tags. Its `uid` is
+the `segmentUid` of a mission. It needs an authenticated deployment and an
+operator with the `user` platform role at the school. The operator and the App
+must both be allowed to read every email property of constituents.
+
+```ts
+import { createSegmentFromEmails, TrellisAppApiError } from "@collegevine/trellis-app-sdk"
+
+const emails = ["frodo@shire.example", "sam@shire.example"]
+try {
+  const segment = await createSegmentFromEmails({ name: "Deposit outreach", emails })
+  if (segment.constituent_count < emails.length) { /* some matched nobody */ }
+} catch (err) {
+  if (err instanceof TrellisAppApiError && err.status === 422) {
+    // err.body.details.invalid_emails: { count, examples }
+  }
+  throw err
+}
+```
+
+The SDK sends `name` and `emails` as given and does not validate them. The API
+trims, lowercases and de-duplicates the addresses, and accepts 1 to 7500 of
+them. An address that no constituent holds is not an error. Names are unique
+within the school: a taken name fails with 409 `conflict`. The call is never
+retried, because repeating a request that did save fails with that 409.
+
 ### Database
 
 Apps deployed with a database get a private Postgres schema and a
