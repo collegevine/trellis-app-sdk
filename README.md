@@ -553,6 +553,32 @@ if (meta.has_more) { /* fetch page 2 */ }
 listed, and the per-mission functions reject them with 422
 `unsupported_mission`.
 
+### Segments from email lists
+
+`createSegmentFromEmails` creates a segment from 1 to 7,500 email addresses,
+for a mission's `segmentUid`. It selects the school's constituents who hold any
+of the addresses, under any email tag. It needs a signed-in operator with the
+`user` platform role, and the App and the operator must both be able to read
+constituents' email addresses. The route is temporary: it moves into the
+standard segments API once that API accepts Apps (APP-124).
+
+```ts
+import { createSegmentFromEmails, createWorkflowMission } from "@collegevine/trellis-app-sdk"
+
+const segment = await createSegmentFromEmails({
+  name: "Deposit outreach, Dec 3",
+  emails: ["paul@arrakis.example", "chani@arrakis.example"]
+})
+console.log(segment.constituent_count)
+
+await createWorkflowMission({ ...fields, segmentUid: segment.uid })
+```
+
+A name already used at the school answers 409 `conflict`. One malformed
+address refuses the whole list with 422 `unprocessable_entity` and saves
+nothing; `body.details.invalid_emails` holds the `count` and up to 20
+`examples`.
+
 ### Database
 
 Apps deployed with a database get a private Postgres schema and a
