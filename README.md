@@ -4,8 +4,8 @@ Server-side SDK for Trellis Apps. Calls the Trellis App API on your
 behalf, transparently switching between two authentication modes
 chosen at deploy time.
 
-This package is server-only. Credentials must never be exposed to the
-browser.
+The package root is server-only. Use `/client` and `/agent-ui` from
+browser code. Keep credentials and SDK API calls in your server routes.
 
 ## API reference
 
@@ -525,6 +525,46 @@ returned `continuation_execution_id` with the same history selection.
 `cancelAgentExecution(conversationId, executionId, selection)`
 cancels a turn. `closeAgentConversation(conversationId, selection)` closes the
 selected session and keeps its history readable.
+
+### Agent UI Kit
+
+Import the React kit from `@collegevine/trellis-app-sdk/agent-ui`. It includes
+`AgentCard` for an agent entry point and `AgentChat` for a panel or full-page
+chat. Compose your own layout with `AgentTranscript`, `AgentComposer`, and
+`AgentInputCard`. The default styles use the app's shadcn theme variables where
+available. Import the stylesheet for those defaults or style the components
+in your app.
+
+```tsx
+import { AgentChat } from "@collegevine/trellis-app-sdk/agent-ui"
+import "@collegevine/trellis-app-sdk/agent-ui.css"
+
+<AgentChat
+  agent={{ name: "Enrollment assistant", description: "Ask about this dashboard." }}
+  entries={conversation.entries}
+  inputRequests={conversation.inputRequests}
+  closed={conversation.closed}
+  onSend={sendMessage}
+  onCancel={stopExecution}
+  onClose={closeConversation}
+  onLoadEarlier={conversation.hasEarlier ? loadEarlier : undefined}
+  onRespond={respondToInput}
+  suggestions={["How are applications tracking?"]}
+/>
+```
+
+Pass `entries` in chronological order. SDK history pages arrive newest first,
+so reverse each page before prepending it to the transcript. Load the typed
+details for pending requests and pass them as `{ executionId, request }`.
+After responding, refresh that request and poll any continuation with the
+same `history_id`. Use a React `key` based on the conversation when one panel
+switches between chats to reset the draft and local form state.
+
+The app owns its same-origin endpoints, conversation IDs, idempotency keys,
+history, and polling. Call the server SDK from those endpoints. Resolve a UI
+callback after updating the relevant app state, and reject it to show a retry
+message. `renderEvent` can add app-owned context to each user message, and
+`renderReply` can render saved agent replies as Markdown or rich text.
 
 ### Tasks
 

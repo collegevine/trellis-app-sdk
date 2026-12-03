@@ -1,0 +1,222 @@
+:is(.trellis-agent-card, .trellis-agent-chat, .trellis-agent-transcript, .trellis-agent-composer, .trellis-agent-input-card) {
+  color: var(--foreground, #18241f);
+  font: inherit;
+}
+
+.trellis-agent-card,
+.trellis-agent-chat,
+.trellis-agent-input-card {
+  box-sizing: border-box;
+  border: 1px solid var(--border, #dfe6e1);
+  border-radius: var(--radius, 0.75rem);
+  background: var(--background, #fff);
+}
+
+.trellis-agent-card,
+.trellis-agent-chat-header,
+.trellis-agent-identity {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-inline-size: 0;
+}
+
+.trellis-agent-card,
+.trellis-agent-chat-header {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 1rem;
+}
+
+.trellis-agent-identity h2,
+.trellis-agent-identity h3 {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 1rem;
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.trellis-agent-identity p {
+  margin: 0.22rem 0 0;
+  color: var(--muted-foreground, #53635a);
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+
+.trellis-agent-avatar {
+  display: grid;
+  flex: none;
+  place-items: center;
+  inline-size: 2.25rem;
+  block-size: 2.25rem;
+  overflow: hidden;
+  border-radius: 0.55rem;
+  background: var(--muted, #edf3ed);
+  font-size: 0.95rem;
+  font-weight: 650;
+}
+
+.trellis-agent-avatar img {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+}
+
+.trellis-agent-chat {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+  min-inline-size: 0;
+  overflow: hidden;
+}
+
+.trellis-agent-chat-header { border-block-end: 1px solid var(--border, #dfe6e1); }
+
+.trellis-agent-chat-content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.9rem;
+  overflow: auto;
+  min-block-size: 0;
+  padding: 1rem;
+}
+
+.trellis-agent-chat-content > button { align-self: center; }
+.trellis-agent-transcript { display: grid; gap: 1rem; }
+.trellis-agent-turn { display: grid; gap: 0.8rem; }
+
+.trellis-agent-empty,
+.trellis-agent-turn-status,
+.trellis-agent-closed,
+.trellis-agent-input-resolution {
+  padding: 0.5rem 0;
+  color: var(--muted-foreground, #53635a);
+  font-size: 0.85rem;
+}
+
+.trellis-agent-message {
+  box-sizing: border-box;
+  min-inline-size: 0;
+  inline-size: fit-content;
+  max-inline-size: min(100%, 65ch);
+  padding: 0.68rem 0.8rem;
+  border: 1px solid var(--border, #dfe6e1);
+  border-radius: 0.6rem;
+  overflow-wrap: anywhere;
+  font-size: 0.9rem;
+  line-height: 1.6;
+}
+
+.trellis-agent-message > span {
+  display: block;
+  color: var(--muted-foreground, #53635a);
+  font-size: 0.75rem;
+  font-weight: 650;
+}
+
+.trellis-agent-message > p { margin: 0.15rem 0 0; white-space: pre-wrap; }
+.trellis-agent-message--user { justify-self: end; background: var(--muted, #edf3ed); }
+.trellis-agent-message .trellis-agent-turn-status { padding: 0; }
+
+.trellis-agent-composer {
+  display: grid;
+  gap: 0.6rem;
+  padding: 0.85rem 1rem;
+}
+
+.trellis-agent-chat > .trellis-agent-composer,
+.trellis-agent-closed { border-block-start: 1px solid var(--border, #dfe6e1); }
+
+:is(.trellis-agent-composer, .trellis-agent-input-card) textarea {
+  box-sizing: border-box;
+  display: block;
+  inline-size: 100%;
+  padding: 0.6rem 0.7rem;
+  resize: vertical;
+  border: 1px solid var(--border, #dfe6e1);
+  border-radius: 0.45rem;
+  background: var(--background, #fff);
+  color: inherit;
+  font: inherit;
+}
+
+.trellis-agent-composer-actions,
+.trellis-agent-input-actions,
+.trellis-agent-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.trellis-agent-composer-actions,
+.trellis-agent-input-actions { justify-content: flex-end; }
+
+.trellis-agent-button,
+.trellis-agent-input-actions button {
+  padding: 0.4rem 0.7rem;
+  border: 1px solid var(--border, #dfe6e1);
+  border-radius: 0.45rem;
+  background: var(--background, #fff);
+  color: inherit;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  line-height: 1.45;
+  cursor: pointer;
+}
+
+.trellis-agent-button--primary,
+.trellis-agent-input-actions button:last-child {
+  border-color: transparent;
+  background: var(--primary, #21503a);
+  color: var(--primary-foreground, #fff);
+}
+
+.trellis-agent-button:disabled,
+.trellis-agent-input-actions button:disabled { opacity: 0.55; cursor: default; }
+
+.trellis-agent-button:focus-visible,
+:is(.trellis-agent-composer, .trellis-agent-input-card) :is(input, textarea, button, summary):focus-visible {
+  outline: 2px solid var(--ring, #3d7557);
+  outline-offset: 2px;
+}
+
+.trellis-agent-error,
+.trellis-agent-input-error { margin: 0; color: var(--destructive, #a12224); font-size: 0.85rem; }
+.trellis-agent-composer-actions > .trellis-agent-error { margin-inline-end: auto; }
+.trellis-agent-chat-error,
+.trellis-agent-closed { margin: 0; padding: 0.7rem 1rem; }
+
+.trellis-agent-input-card {
+  display: grid;
+  gap: 0.7rem;
+  padding: 0.85rem;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.trellis-agent-input-title { margin: 0; font-size: 0.95rem; font-weight: 650; }
+.trellis-agent-input-form,
+.trellis-agent-input-question { display: grid; gap: 0.55rem; }
+.trellis-agent-input-question { padding: 0; margin: 0; min-inline-size: 0; border: 0; font-size: 0.9rem; }
+.trellis-agent-input-question legend { padding: 0; margin-block-end: 0.35rem; }
+.trellis-agent-input-choice { display: flex; align-items: baseline; gap: 0.5rem; }
+.trellis-agent-input-topic,
+.trellis-agent-input-description { display: block; color: var(--muted-foreground, #53635a); font-size: 0.8rem; }
+.trellis-agent-input-tool { margin: 0; }
+.trellis-agent-input-arguments summary { cursor: pointer; }
+.trellis-agent-input-arguments pre { overflow: auto; padding: 0.55rem; background: var(--muted, #edf3ed); }
+.trellis-agent-input-resolution { margin: 0; }
+
+.trellis-agent-visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

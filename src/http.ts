@@ -158,7 +158,8 @@ export async function requestRaw<T>(
       Accept: "application/json",
       "Content-Type": contentType
     },
-    body
+    // Node's fetch types permit a wider Uint8Array than DOM BodyInit.
+    body: body as RequestInit["body"]
   })
   return unwrapResponse<T>(response)
 }
