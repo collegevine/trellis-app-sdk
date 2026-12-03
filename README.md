@@ -668,6 +668,24 @@ while the Tasks suite is checking that a rejected create added no task. The
 permission tests skip when the fixture lacks the `no_team` or
 `property_granted` actor.
 
+The Segments suite (`e2e/segments.test.mjs`) reads environment variables
+instead of a fixture, and loads `.env.app-email-list-segments` at this repo's
+root when it exists (it is gitignored). It needs `TRELLIS_E2E_ACCESS_TOKEN`, a `tau_` token of a staff
+member with the `user` role, and `TRELLIS_E2E_DEPLOYMENT_SECRET`, the `tas_`
+secret of that token's App. The staff member and the App must both be allowed
+to read every email property of constituents. The header of the file lists the
+optional variables; the tests that need one skip without it. With
+`TRELLIS_E2E_MISSION_TEAM_ID` the suite also launches a workflow mission
+against a new segment, then pauses and deletes it; it refuses unless the
+sender's domain ends in `.invalid` and the addresses cannot receive mail. Set
+`TRELLIS_E2E_KEEP_MISSION` to leave that mission live. The API cannot
+delete a segment, so every run leaves its segments behind and the suite runs
+only against `http://localhost`.
+
+```bash
+npm run test:e2e:segments
+```
+
 The Rails test also posts a foreign `product_id` and expects Rails to ignore it.
 The SDK cannot send that field, so `src/missions.test.ts` checks that request
 bodies carry named inputs only.
