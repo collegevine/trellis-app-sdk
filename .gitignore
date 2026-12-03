@@ -6,5 +6,8 @@ docs
 coverage
 .vscode
 .idea
+# Local e2e environment; it holds tau_/tas_ tokens.
+.env
+.env.app-email-list-segments
 # Local e2e fixtures written by the Rails seed; they hold tau_/tas_ tokens.
 .env.app-*-fixture.json
