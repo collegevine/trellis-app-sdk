@@ -1,0 +1,258 @@
+import { randomBytes } from "node:crypto"
+import { readFile } from "node:fs/promises"
+import { createServer } from "node:http"
+import { dirname, resolve } from "node:path"
+import {
+  cancelAgentExecution,
+  closeAgentConversation,
+  getAgentConversationHistory,
+  getAgentExecution,
+  listAgentInputRequests,
+  respondToAgentInputRequest,
+  signedCookieHeader,
+  submitAgentExecution,
+  TrellisAppApiError
+} from "@collegevine/trellis-app-sdk"
+import { SESSION_COOKIE } from "../../dist/auth/cookies.js"
+import { runWithRequest } from "../../dist/context.js"
+
+const SYNTHETIC_SCHOOL = "20000000-0000-4000-8000-000000000007"
+const MAX_BODY_BYTES = 128 * 1024
+const SESSION_SECONDS = 300
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"])
+export class DemoError extends Error {
+  constructor(status, code, message) {
+    super(message)
+    this.status = status
+    this.code = code
+  }
+}
+
+async function readFixture() {
+  const path = process.env.AGENTS_DEMO_FIXTURE
+  if (!path) throw new Error("Set AGENTS_DEMO_FIXTURE to the local pilot fixture-public.json.")
+
+  const fixture = JSON.parse(await readFile(path, "utf8"))
+  const rails = new URL(fixture.rails_base_url)
+  if (fixture.school_id !== SYNTHETIC_SCHOOL || rails.protocol !== "http:" ||
+      !LOOPBACK_HOSTS.has(rails.hostname) || rails.pathname !== "/" ||
+      rails.username || rails.password || rails.search || rails.hash) {
+    throw new Error("The demo needs the synthetic pilot school and a loopback Rails origin.")
+  }
+
+  const credentials = JSON.parse(await readFile(resolve(dirname(path), "fixture-credentials.json"), "utf8"))
+  if (!/^tau_[\w-]+$/.test(credentials.operator_bearer ?? "") ||
+      !/^tas_[\w-]+$/.test(credentials.deployment_secret ?? "")) {
+    throw new Error("The local fixture needs operator and deployment credentials.")
+  }
+  return { rails, operatorBearer: credentials.operator_bearer, deploymentSecret: credentials.deployment_secret }
+}
+
+function field(input, name) {
+  const value = input[name]
+  if (typeof value !== "string" || value.length === 0) {
+    throw new DemoError(400, "invalid_request", `Supply ${name}.`)
+  }
+  return value
+}
+
+function selection(input) {
+  return { historyId: field(input, "historyId") }
+}
+
+function pageSize(value) {
+  if (value === undefined) return undefined
+  if (!/^\d{1,2}$/.test(value) || Number(value) < 1 || Number(value) > 50) {
+    throw new DemoError(400, "invalid_request", "History page size must be between 1 and 50.")
+  }
+  return Number(value)
+}
+
+function object(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new DemoError(400, "invalid_request", "Send a JSON object.")
+  }
+  return value
+}
+
+async function readBody(req) {
+  if (req.headers["content-type"]?.split(";")[0].trim().toLowerCase() !== "application/json") {
+    throw new DemoError(415, "invalid_content_type", "Use application/json.")
+  }
+  const chunks = []
+  let size = 0
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    size += chunk.length
+    if (size > MAX_BODY_BYTES) {
+      req.resume()
+      throw new DemoError(413, "body_too_large", "This request is too large.")
+    }
+    chunks.push(chunk)
+  }
+  let body
+  try {
+    body = JSON.parse(Buffer.concat(chunks).toString("utf8"))
+  } catch {
+    throw new DemoError(400, "invalid_request", "The request body is invalid JSON.")
+  }
+  return object(body)
+}
+
+function json(res, status, body) {
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" })
+  res.end(JSON.stringify(body))
+}
+
+function writeError(res, error) {
+  if (error instanceof DemoError) {
+    json(res, error.status, { error: error.code, message: error.message })
+    return
+  }
+  if (error instanceof TrellisAppApiError && error.status >= 400 && error.status <= 599) {
+    const code = error.body?.error
+    if (/^\d{1,5}$/.test(error.retryAfter ?? "")) res.setHeader("Retry-After", error.retryAfter)
+    const message = {
+      400: "Rails rejected the request.",
+      401: "The demo operator session expired or is invalid. Restart the synthetic backend and demo.",
+      403: "The demo operator is not authorized for this action.",
+      404: "This conversation or execution is unavailable.",
+      409: "The request conflicts with the saved conversation state. Refresh the conversation and retry.",
+      429: "The agent is at capacity. Try again shortly.",
+      503: "Rails could not reach the agent runtime."
+    }[error.status] ?? "The agent request failed."
+    json(res, error.status, {
+      error: typeof code === "string" && /^[a-z0-9_]{1,80}$/.test(code) ? code : "agent_request_failed",
+      message
+    })
+    return
+  }
+  json(res, 502, { error: "backend_unavailable", message: "The local Rails backend is unavailable." })
+}
+
+export async function serveLocalAgentDemo({
+  entrypoint, assets, defaultPort, name,
+  prepareText = text => text, presentHistory = history => history
+}) {
+  const port = Number(process.env.AGENTS_DEMO_PORT ?? defaultPort)
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error("AGENTS_DEMO_PORT must be a valid TCP port.")
+  }
+
+  const origin = `http://127.0.0.1:${port}`
+  const allowedHosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`])
+  const allowedOrigins = new Set([...allowedHosts].map(host => `http://${host}`))
+  const { rails, operatorBearer, deploymentSecret } = await readFixture()
+
+  process.env.TRELLIS_APP_API_URL = new URL("/trellis/apps/api/v1/", rails).href
+  process.env.TRELLIS_APP_API_SECRET = deploymentSecret
+  process.env.TRELLIS_APP_AUTH_MODE = "authenticated"
+  process.env.TRELLIS_APP_COOKIE_SIGNING_KEY = randomBytes(32).toString("hex")
+  process.env.TRELLIS_APP_COOKIE_NAME_PREFIX = "local-agent-demo"
+
+  const staticFiles = new Map(assets)
+
+  const api = new Map([
+    ["GET /api/health", probeRails],
+    ["POST /api/submit", input => submitAgentExecution(field(input, "conversationId"), {
+      text: prepareText(field(input, "text"), input),
+      idempotencyKey: field(input, "idempotencyKey")
+    })],
+    ["GET /api/execution", input => getAgentExecution(
+      field(input, "conversationId"), field(input, "executionId"), selection(input)
+    )],
+    ["GET /api/history", async input => {
+      const history = await getAgentConversationHistory(field(input, "conversationId"), {
+        historyId: input.historyId,
+        before: input.before,
+        limit: pageSize(input.limit)
+      })
+      return presentHistory(history)
+    }],
+    ["GET /api/input", input => listAgentInputRequests(
+      field(input, "conversationId"), field(input, "executionId"), selection(input)
+    )],
+    ["POST /api/respond", input => respondToAgentInputRequest(
+      field(input, "conversationId"),
+      field(input, "executionId"),
+      field(input, "requestId"),
+      object(input.response),
+      selection(input)
+    )],
+    ["POST /api/cancel", input => cancelAgentExecution(
+      field(input, "conversationId"), field(input, "executionId"), selection(input)
+    )],
+    ["POST /api/close", input => closeAgentConversation(field(input, "conversationId"), selection(input))]
+  ])
+
+  function asOperator(callback) {
+    // The synthetic fixture issues an operator token. The SDK reads it through its normal session path.
+    const cookie = signedCookieHeader({
+      name: SESSION_COOKIE,
+      value: {
+        accessToken: operatorBearer,
+        expiresAt: Math.floor(Date.now() / 1000) + SESSION_SECONDS,
+        user: { name: "Demo operator", emailHashes: [], subjectType: "hq_user" }
+      },
+      maxAgeSeconds: SESSION_SECONDS
+    }).split(";")[0]
+    const request = new Request(origin, { headers: { cookie } })
+    return runWithRequest({ request }, callback)
+  }
+
+  async function probeRails() {
+    try {
+      await getAgentConversationHistory("local-agent-demo-health")
+    } catch (error) {
+      if (!(error instanceof TrellisAppApiError) || error.status !== 404 ||
+          error.body?.error !== "conversation_not_found") throw error
+    }
+    return { ok: true, mode: "synthetic" }
+  }
+
+  const server = createServer(async (req, res) => {
+    res.setHeader("Cache-Control", "no-store")
+    res.setHeader("X-Content-Type-Options", "nosniff")
+    res.setHeader("Content-Security-Policy",
+      "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+
+    try {
+      if (!allowedHosts.has(req.headers.host) ||
+          (req.headers.origin && !allowedOrigins.has(req.headers.origin))) {
+        throw new DemoError(403, "invalid_origin", "Open this demo through its local address.")
+      }
+      if (!req.url?.startsWith("/") || req.url.startsWith("//") || req.url.includes("\\")) {
+        throw new DemoError(400, "invalid_request", "Use a local request path.")
+      }
+      const url = new URL(req.url, origin)
+      if (req.method === "GET" && url.pathname === "/favicon.ico") {
+        res.writeHead(204).end()
+        return
+      }
+      const asset = req.method === "GET" && staticFiles.get(url.pathname)
+      if (asset) {
+        const [file, type] = asset
+        const content = await readFile(new URL(file, entrypoint))
+        res.writeHead(200, { "Content-Type": type })
+        res.end(content)
+        return
+      }
+
+      const call = api.get(`${req.method} ${url.pathname}`)
+      if (!call) throw new DemoError(404, "not_found", "This page or route does not exist.")
+      const input = req.method === "POST" ? await readBody(req) : Object.fromEntries(url.searchParams)
+      const result = await asOperator(() => call(input))
+      if (url.pathname === "/api/cancel" || url.pathname === "/api/close") {
+        res.writeHead(204).end()
+        return
+      }
+      if (result === undefined) {
+        throw new DemoError(502, "missing_agent_data", "Rails returned an empty agent response.")
+      }
+      json(res, 200, result)
+    } catch (error) {
+      writeError(res, error)
+    }
+  })
+
+  server.listen(port, "127.0.0.1", () => console.log(`${name} ready at ${origin}`))
+}

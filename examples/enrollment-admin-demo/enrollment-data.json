@@ -1,0 +1,72 @@
+{
+  "defaultTermId": "fall-2026",
+  "campuses": [
+    { "id": "north", "name": "North Campus" },
+    { "id": "south", "name": "South Campus" },
+    { "id": "central", "name": "Central Campus" }
+  ],
+  "terms": [
+    {
+      "id": "fall-2026",
+      "name": "Fall 2026",
+      "months": ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug"],
+      "campuses": [
+        {
+          "id": "north",
+          "applications": [340, 510, 620, 720, 790, 830, 650, 540],
+          "priorApplications": [310, 470, 590, 670, 750, 780, 590, 440],
+          "admitted": 3200,
+          "deposited": 1850,
+          "enrolled": 1620
+        },
+        {
+          "id": "south",
+          "applications": [220, 310, 390, 470, 530, 550, 420, 310],
+          "priorApplications": [210, 300, 350, 420, 470, 500, 400, 350],
+          "admitted": 1920,
+          "deposited": 900,
+          "enrolled": 760
+        },
+        {
+          "id": "central",
+          "applications": [140, 220, 280, 310, 330, 410, 350, 260],
+          "priorApplications": [130, 200, 250, 280, 320, 360, 310, 250],
+          "admitted": 1520,
+          "deposited": 760,
+          "enrolled": 650
+        }
+      ]
+    },
+    {
+      "id": "fall-2025",
+      "name": "Fall 2025",
+      "months": ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug"],
+      "campuses": [
+        {
+          "id": "north",
+          "applications": [310, 470, 590, 670, 750, 780, 590, 440],
+          "priorApplications": [300, 430, 540, 620, 710, 730, 520, 400],
+          "admitted": 2900,
+          "deposited": 1550,
+          "enrolled": 1400
+        },
+        {
+          "id": "south",
+          "applications": [210, 300, 350, 420, 470, 500, 400, 350],
+          "priorApplications": [180, 260, 320, 380, 440, 480, 350, 290],
+          "admitted": 1800,
+          "deposited": 880,
+          "enrolled": 710
+        },
+        {
+          "id": "central",
+          "applications": [130, 200, 250, 280, 320, 360, 310, 250],
+          "priorApplications": [120, 170, 230, 250, 280, 330, 280, 220],
+          "admitted": 1320,
+          "deposited": 690,
+          "enrolled": 580
+        }
+      ]
+    }
+  ]
+}

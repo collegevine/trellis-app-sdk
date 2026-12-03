@@ -526,6 +526,12 @@ returned `continuation_execution_id` with the same history selection.
 cancels a turn. `closeAgentConversation(conversationId, selection)` closes the
 selected session and keeps its history readable.
 
+Run the [local browser demo](examples/agents-local-demo/README.md) to try these
+workflows against the synthetic pilot.
+
+The [enrollment admin demo](examples/enrollment-admin-demo/README.md) uses the
+same SDK in a dashboard with a contextual agent side panel.
+
 ### Agent UI Kit
 
 Import the React kit from `@collegevine/trellis-app-sdk/agent-ui`. It includes

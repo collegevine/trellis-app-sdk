@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f7f3">
+  <title>Enrollment Admin</title>
+  <link rel="stylesheet" href="/dashboard.css">
+  <link rel="stylesheet" href="/agent-ui.css">
+  <link rel="stylesheet" href="/panel.css">
+  <script type="module" src="/dashboard.js"></script>
+  <script type="module" src="/assistant.js"></script>
+</head>
+<body data-term-id="fall-2026" data-campus-id="all">
+  <a class="skip-link" href="#dashboard">Skip to dashboard</a>
+  <header class="masthead">
+    <div class="masthead-content">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span>Enrollment Admin</span>
+      </div>
+      <div class="masthead-actions">
+        <span class="demo-label"><span aria-hidden="true"></span>Synthetic data</span>
+        <a class="assistant-jump" href="#agent-panel">Assistant</a>
+      </div>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <main id="dashboard" class="dashboard" tabindex="-1">
+      <header class="dashboard-heading">
+        <div>
+          <h1>Enrollment overview</h1>
+          <p>Track application activity and enrollment conversion by campus.</p>
+        </div>
+        <div class="filters" aria-label="Dashboard filters">
+          <div class="filter">
+            <label for="term-select">Term</label>
+            <select id="term-select" disabled>
+              <option value="fall-2026">Fall 2026</option>
+            </select>
+          </div>
+          <div class="filter">
+            <label for="campus-select">Campus</label>
+            <select id="campus-select" disabled>
+              <option value="all">All campuses</option>
+            </select>
+          </div>
+        </div>
+      </header>
+      <p id="dashboard-status" class="sr-only" role="status">Loading enrollment data.</p>
+      <p id="dashboard-error" class="dashboard-error" role="alert" hidden>Enrollment data could not be loaded. Refresh the page to try again.</p>
+
+      <section class="metric-grid" aria-label="Enrollment totals">
+        <article class="metric">
+          <h2>Applications</h2>
+          <p id="metric-applications" class="metric-value">—</p>
+          <p class="metric-detail"><strong id="metric-application-delta" class="change"></strong> <span>vs. prior cycle</span></p>
+        </article>
+        <article class="metric">
+          <h2>Admitted</h2>
+          <p id="metric-admitted" class="metric-value">—</p>
+          <p class="metric-detail"><strong id="metric-admit-rate">—</strong> <span>of applications</span></p>
+        </article>
+        <article class="metric">
+          <h2>Deposits</h2>
+          <p id="metric-deposited" class="metric-value">—</p>
+          <p class="metric-detail"><strong id="metric-deposit-rate">—</strong> <span>of admits</span></p>
+        </article>
+        <article class="metric">
+          <h2>Enrolled</h2>
+          <p id="metric-enrolled" class="metric-value">—</p>
+          <p class="metric-detail"><strong id="metric-enroll-rate">—</strong> <span>of admits</span></p>
+        </article>
+      </section>
+
+      <section class="chart-card trend-card" aria-labelledby="trend-title">
+        <div class="chart-header">
+          <div>
+            <h2 id="trend-title">Application trend</h2>
+            <p>Monthly applications by admission cycle.</p>
+          </div>
+          <div class="chart-legend" aria-label="Chart legend">
+            <span><i class="legend-current" aria-hidden="true"></i>This cycle</span>
+            <span><i class="legend-prior" aria-hidden="true"></i>Prior cycle</span>
+          </div>
+        </div>
+        <div id="trend-frame" class="chart-frame">
+          <canvas id="trend-canvas" role="img" aria-label="Monthly applications for this cycle and the prior cycle. Use View monthly data for exact values."></canvas>
+          <div id="trend-tooltip" class="trend-tooltip" aria-hidden="true" hidden></div>
+        </div>
+        <details class="data-details">
+          <summary>View monthly data</summary>
+          <table>
+            <caption id="table-caption" class="sr-only">Monthly application counts</caption>
+            <thead><tr><th scope="col">Month</th><th scope="col">This cycle</th><th scope="col">Prior cycle</th></tr></thead>
+            <tbody id="monthly-data"></tbody>
+          </table>
+        </details>
+      </section>
+
+      <div class="detail-grid">
+        <section class="chart-card" aria-labelledby="funnel-title">
+          <div class="chart-header">
+            <div>
+              <h2 id="funnel-title">Enrollment funnel</h2>
+              <p>Share of applications at each stage.</p>
+            </div>
+          </div>
+          <div id="funnel" class="bar-list"></div>
+        </section>
+        <section class="chart-card" aria-labelledby="campus-title">
+          <div class="chart-header">
+            <div>
+              <h2 id="campus-title">Applications by campus</h2>
+              <p>Compare all campuses for the selected term.</p>
+            </div>
+          </div>
+          <div id="campus-breakdown" class="bar-list campus-bars"></div>
+        </section>
+      </div>
+    </main>
+
+    <aside id="agent-panel" aria-label="Enrollment assistant"></aside>
+  </div>
+</body>
+</html>
