@@ -47,11 +47,24 @@ const statusText: Record<AgentExecutionStatus, string> = {
   canceled: "Turn stopped."
 }
 
+const inputResponseText: Record<AgentInputResponse["outcome"], string> = {
+  answered: "Answered the agent’s question.",
+  dismissed: "Dismissed the agent’s question.",
+  approved: "Approved the tool call.",
+  denied: "Denied the tool call."
+}
+
+function userEventText(event: AgentConversationEntry["event"]) {
+  if (event.text || event.kind !== "user-input-response") return event.text
+  const outcome = event.input_request?.outcome
+  return (outcome && inputResponseText[outcome]) || "Responded to the agent."
+}
+
 export interface AgentTranscriptProps {
   /** Oldest first. Reverse each newest-first SDK page when merging history. */
   entries: readonly AgentConversationEntry[]
   emptyState?: ReactNode
-  /** Optional user event renderer, such as a message with app-owned context. */
+  /** Optional renderer receiving user message text or a generated input decision summary. */
   renderEvent?: (text: string, entry: AgentConversationEntry) => ReactNode
   /** Optional rich renderer. By default, saved text is displayed as plain text. */
   renderReply?: (text: string, entry: AgentConversationEntry) => ReactNode
@@ -62,23 +75,26 @@ export function AgentTranscript({ entries, emptyState = "Start a conversation wi
   return (
     <div className="trellis-agent-transcript" role="log" aria-label="Conversation">
       {entries.length === 0 && <div className="trellis-agent-empty">{emptyState}</div>}
-      {entries.map((entry) => (
-        <article className="trellis-agent-turn" key={entry.id}>
-          {entry.event.text && (
-            <div className="trellis-agent-message trellis-agent-message--user">
-              <span>You</span>
-              {renderEvent ? renderEvent(entry.event.text, entry) : <p>{entry.event.text}</p>}
-            </div>
-          )}
-          <div className="trellis-agent-message">
-            <span>Agent</span>
-            {entry.output.text && (renderReply ? renderReply(entry.output.text, entry) : <p>{entry.output.text}</p>)}
-            {(!entry.output.text || entry.output.status !== "completed") && (
-              <p className="trellis-agent-turn-status" data-status={entry.output.status}>{statusText[entry.output.status]}</p>
+      {entries.map((entry) => {
+        const text = userEventText(entry.event)
+        return (
+          <article className="trellis-agent-turn" key={entry.id}>
+            {text && (
+              <div className="trellis-agent-message trellis-agent-message--user">
+                <span>You</span>
+                {renderEvent ? renderEvent(text, entry) : <p>{text}</p>}
+              </div>
             )}
-          </div>
-        </article>
-      ))}
+            <div className="trellis-agent-message">
+              <span>Agent</span>
+              {entry.output.text && (renderReply ? renderReply(entry.output.text, entry) : <p>{entry.output.text}</p>)}
+              {(!entry.output.text || entry.output.status !== "completed") && (
+                <p className="trellis-agent-turn-status" data-status={entry.output.status}>{statusText[entry.output.status]}</p>
+              )}
+            </div>
+          </article>
+        )
+      })}
     </div>
   )
 }
@@ -90,23 +106,34 @@ export interface AgentComposerProps {
   disabled?: boolean
   /** Leaves the draft editable while a turn or a host action is in progress. */
   sendDisabled?: boolean
+  /** Maximum Unicode code points in the trimmed message, including suggestions. */
   maxMessageLength?: number
   placeholder?: string
+}
+
+function fitsMessageLimit(text: string, limit: number) {
+  let length = 0
+  for (const _ of text) {
+    if (++length > limit) return false
+  }
+  return true
 }
 
 /** A text composer with explicit send and optional stop controls. */
 export function AgentComposer({ onSend, onStop, suggestions, disabled, sendDisabled, maxMessageLength = 16_384, placeholder = "Ask the agent…" }: AgentComposerProps) {
   const labelId = useId()
+  const limitId = `${labelId}-limit`
   const [draft, setDraft] = useState("")
   const sendAction = useAction()
   const stopAction = useAction()
   const blocked = disabled || sendDisabled || sendAction.pending
   const draftText = draft.trim()
-  const canSendDraft = !blocked && draftText.length > 0 && draftText.length <= maxMessageLength
+  const overLimit = !fitsMessageLimit(draftText, maxMessageLength)
+  const canSendDraft = !blocked && draftText.length > 0 && !overLimit
 
   async function send(text: string) {
     const submitted = text.trim()
-    if (blocked || !submitted || submitted.length > maxMessageLength) return
+    if (blocked || !submitted || !fitsMessageLimit(submitted, maxMessageLength)) return
     if (await sendAction.run(() => onSend(submitted), "Couldn't send the message. Try again.")) {
       setDraft((value) => value === text ? "" : value)
     }
@@ -128,12 +155,13 @@ export function AgentComposer({ onSend, onStop, suggestions, disabled, sendDisab
       {suggestions?.length ? (
         <div className="trellis-agent-suggestions" aria-label="Suggested questions">
           {suggestions.map((suggestion, index) => (
-            <button key={`${index}:${suggestion}`} className="trellis-agent-button" type="button" disabled={blocked || suggestion.trim().length > maxMessageLength} onClick={() => void send(suggestion)}>{suggestion}</button>
+            <button key={`${index}:${suggestion}`} className="trellis-agent-button" type="button" disabled={blocked || !fitsMessageLimit(suggestion.trim(), maxMessageLength)} onClick={() => void send(suggestion)}>{suggestion}</button>
           ))}
         </div>
       ) : null}
       <label className="trellis-agent-visually-hidden" htmlFor={labelId}>Message</label>
-      <textarea id={labelId} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={handleKey} placeholder={placeholder} disabled={disabled} rows={2} maxLength={maxMessageLength} />
+      <textarea id={labelId} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={handleKey} placeholder={placeholder} disabled={disabled} rows={2} aria-invalid={overLimit || undefined} aria-describedby={overLimit ? limitId : undefined} />
+      {overLimit && <p id={limitId} className="trellis-agent-error" role="status">Message must be at most {maxMessageLength} characters.</p>}
       <div className="trellis-agent-composer-actions">
         {(sendAction.error || stopAction.error) && <p className="trellis-agent-error" role="alert">{sendAction.error || stopAction.error}</p>}
         {onStop && <button className="trellis-agent-button" type="button" disabled={disabled || stopAction.pending} onClick={() => void stopAction.run(onStop, "Couldn't stop the turn. Try again.")}>Stop</button>}
@@ -160,6 +188,7 @@ export interface AgentChatProps extends AgentTranscriptProps {
   suggestions?: readonly string[]
   /** Temporarily pause sends while the app loads conversation state. */
   sendDisabled?: boolean
+  /** Maximum Unicode code points in the trimmed message, including suggestions. */
   maxMessageLength?: number
   closed?: boolean
   /** Display an app-owned error, such as a failed poll or history refresh. */

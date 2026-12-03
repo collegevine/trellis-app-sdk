@@ -1,0 +1,72 @@
+import { createElement } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
+import { describe, expect, it, vi } from "vitest"
+import { AgentComposer, AgentTranscript } from "./agent-ui.js"
+import type { AgentConversationEntry, AgentInputRequestSummary } from "./agents.js"
+
+const decisions = [
+  ["question", "answered", "Answered the agent’s question."],
+  ["question", "dismissed", "Dismissed the agent’s question."],
+  ["tool_approval", "approved", "Approved the tool call."],
+  ["tool_approval", "denied", "Denied the tool call."]
+] as const
+
+function restoredDecision(kind: AgentInputRequestSummary["kind"], outcome?: AgentInputRequestSummary["outcome"]): AgentConversationEntry {
+  return {
+    id: "continuation",
+    accepted_at: "2026-12-02T18:00:00Z",
+    event: {
+      id: "response-event",
+      kind: "user-input-response",
+      input_request: { id: "input-request", kind, status: "resolved", outcome }
+    },
+    output: { status: "completed", text: "I can continue now." }
+  }
+}
+
+describe("AgentTranscript restored history", () => {
+  it.each(decisions)("renders a %s with the recorded %s outcome before the agent reply", (kind, outcome, label) => {
+    const entry = restoredDecision(kind, outcome)
+    const markup = renderToStaticMarkup(createElement(AgentTranscript, { entries: [entry] }))
+    expect(markup).toContain(`class="trellis-agent-message trellis-agent-message--user"><span>You</span><p>${label}</p>`)
+    expect(markup.indexOf(label)).toBeLessThan(markup.indexOf("I can continue now."))
+  })
+
+  it("passes a label and the original textless event to the custom renderer", () => {
+    const entry = restoredDecision("tool_approval", "denied")
+    const renderEvent = vi.fn((text: string) => createElement("mark", null, `Recorded: ${text}`))
+    const markup = renderToStaticMarkup(createElement(AgentTranscript, { entries: [entry], renderEvent }))
+    expect(renderEvent).toHaveBeenCalledExactlyOnceWith("Denied the tool call.", entry)
+    expect(markup).toContain("<mark>Recorded: Denied the tool call.</mark>")
+  })
+
+  it("renders a generic decision when the saved event lacks an outcome", () => {
+    const entry = restoredDecision("question")
+    const markup = renderToStaticMarkup(createElement(AgentTranscript, { entries: [entry] }))
+    expect(markup).toContain("Responded to the agent.")
+  })
+})
+
+function suggestionButtons(markup: string) {
+  return [...markup.matchAll(/<button\b([^>]*)>([^<]*)<\/button>/gu)]
+    .filter(([, attributes]) => attributes?.includes('type="button"'))
+    .map(([, attributes, text]) => ({ text, disabled: attributes?.includes('disabled=""') }))
+}
+
+describe("AgentComposer Unicode limits", () => {
+  it("uses code points for the default message limit without a native UTF-16 cap", () => {
+    const suggestion = "😀".repeat(8_193)
+    const markup = renderToStaticMarkup(createElement(AgentComposer, { onSend: vi.fn(), suggestions: [suggestion] }))
+    expect(suggestionButtons(markup)).toEqual([{ text: suggestion, disabled: false }])
+    expect(markup).not.toMatch(/<textarea\b[^>]*\bmaxlength=/i)
+  })
+
+  it("allows trimmed mixed Unicode text at the custom limit and blocks longer text", () => {
+    const suggestions = ["  a😀b  ", "a😀b😀"]
+    const markup = renderToStaticMarkup(createElement(AgentComposer, { onSend: vi.fn(), suggestions, maxMessageLength: 3 }))
+    expect(suggestionButtons(markup)).toEqual([
+      { text: suggestions[0], disabled: false },
+      { text: suggestions[1], disabled: true }
+    ])
+  })
+})
