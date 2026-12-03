@@ -1,0 +1,13 @@
+{
+  "admin-synthetic-ontology": {
+    "type": "http",
+    "url": "https://host.docker.internal/admin-tools/mcp",
+    "scopes": [
+      {
+        "origin": "ap2560-enrollment-rails",
+        "tenant_ids": ["20000000-0000-4000-8000-000000000007"]
+      }
+    ],
+    "allowed_tools": ["query_ontology"]
+  }
+}

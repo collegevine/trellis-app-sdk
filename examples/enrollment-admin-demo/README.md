@@ -10,24 +10,11 @@ selected term and highlights your selection.
 
 ## Run locally
 
-Start the local enrollment Apps pilot with `VM_MODE=local`, a Docker Harness
-image using the standard Anthropic provider, and a development
-`ANTHROPIC_API_KEY` in the Orchestrator process environment. Bind the fixture
-Rails deployment to the enrollment agent and revision. Use `provision-agent.mjs`
-to register both IDs with the local Orchestrator. Set
-`ENROLLMENT_ORCHESTRATOR_MANAGEMENT_TOKEN` to the local catalog credential.
-
-```sh
-node examples/enrollment-admin-demo/provision-agent.mjs \
-  --tenant-id "$TENANT_ID" --agent-id "$AGENT_ID" --revision-id "$REVISION_ID"
-```
-
-The script reads back and verifies the revision. Use a new revision ID and
-update the Rails binding after changing `enrollment-data.json`. Use `--url`
-if the enrollment Orchestrator is listening on a different port.
-
-Give the demo server the enrollment pilot's `fixture-public.json`, with the matching
-`fixture-credentials.json` beside it and outside this repository.
+Start the [shared local admin agent](../shared/admin-agent.md). Use a new
+revision ID and update the Rails binding after changing `enrollment-data.json`.
+Give the demo server the same `fixture-public.json` used by the local agent
+demo, with the matching `fixture-credentials.json` beside it outside this
+repository.
 
 ```sh
 AGENTS_DEMO_FIXTURE=/path/to/fixture-public.json npm run demo:enrollment
@@ -41,4 +28,5 @@ loopback. Set `AGENTS_DEMO_PORT` to use a different port.
 - Ask **How are applications tracking?** to compare with the prior cycle.
 - Ask **Where are we losing applicants?** to see the biggest funnel drop.
 - Ask **Which campus needs attention?** to compare deposit conversion.
+- Ask **Show the seeded record** to run the protected synthetic ontology read.
 - Filter to one campus and repeat a question to see the answer change.

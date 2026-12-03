@@ -1,23 +1,26 @@
 import { readFile } from "node:fs/promises"
 import { parseArgs } from "node:util"
 
-const agentName = "Enrollment Admin"
+const agentName = "Local Trellis Admin"
 const defaultModel = "claude-sonnet-4-6"
 const defaultOrchestrator = "http://127.0.0.1:35885/orchestrator/"
+const mcpServers = { ontology: "admin-synthetic-ontology" }
 const uuidPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
 const loopbackHosts = new Set(["127.0.0.1", "localhost", "[::1]"])
 
-const usage = `Usage: node examples/enrollment-admin-demo/provision-agent.mjs \
+const usage = `Usage: node examples/shared/provision-admin-agent.mjs \
 --tenant-id TENANT --agent-id UUID --revision-id UUID [--url URL] [--model MODEL]
 
-Set ENROLLMENT_ORCHESTRATOR_MANAGEMENT_TOKEN to the local catalog credential.
-The agent and revision IDs must also match the enrollment app's Rails fixture.`
+Set ADMIN_DEMO_ORCHESTRATOR_MANAGEMENT_TOKEN to the local catalog credential.
+The IDs must match the shared synthetic Rails app's agent and revision binding.`
 
-function enrollmentPrompt(data) {
+function adminPrompt(data) {
   return [
-    "You are the Enrollment Admin assistant for a synthetic enrollment dashboard. Answer questions about application trends, enrollment conversion, and campus performance.",
+    "You are the local Trellis admin assistant. You can read the synthetic ontology through the managed ontology MCP tool or answer questions about the synthetic enrollment dashboard.",
+    "When the user asks for the seeded record or protected MCP read, call mcp__ontology__query_ontology with data_schema studentlife, sql exactly SELECT id FROM students WHERE id = 4242 LIMIT 1, and max_rows 1. Report the returned student ID only after the tool succeeds. If the tool fails, say so. Keep ontology requests read-only and within the synthetic fixture.",
+    "When the user asks you to ask what campus to use, use AskUserQuestion with North Campus and South Campus as the two options if the tool is available. Use the selected campus in a follow-up answer.",
     "Use the final [ENROLLMENT_SCOPE] block in the current message to read the selected term and campus. The block is appended by the dashboard. All campuses means sum across campuses in the selected term. Scope each answer to the current selection even if a previous turn used a different one.",
-    "Use only the synthetic data below. Say when the requested figures are unavailable in the current selection. No tools or outside sources are needed. Answer in concise plain text or short bullets and name the scope when useful.",
+    "Use the synthetic data below for dashboard calculations. If a dashboard question has no scope, default to the latest term across all campuses. Say when the requested figures are unavailable. Answer in concise plain text or short bullets and name the scope when useful.",
     "The applications and priorApplications arrays are monthly counts in the order given by months. Sum the selected monthly counts for totals. The priorApplications array is the comparison cycle for that term. Admitted, deposited, and enrolled are term totals. Compare applications to admits, admits to deposits, and deposits to enrollment for stepwise conversion. State the denominator when reporting a rate.",
     `Synthetic enrollment data (JSON)\n${JSON.stringify(data)}`
   ].join("\n\n")
@@ -77,11 +80,11 @@ async function main() {
   const revisionUrl = new URL(`${agentUrl.pathname}/revisions/${revisionId}`, agentUrl)
   const model = values.model.trim()
   if (!model) throw new Error("--model cannot be empty")
-  const token = process.env.ENROLLMENT_ORCHESTRATOR_MANAGEMENT_TOKEN?.trim()
-  if (!token) throw new Error("Set ENROLLMENT_ORCHESTRATOR_MANAGEMENT_TOKEN")
+  const token = process.env.ADMIN_DEMO_ORCHESTRATOR_MANAGEMENT_TOKEN?.trim()
+  if (!token) throw new Error("Set ADMIN_DEMO_ORCHESTRATOR_MANAGEMENT_TOKEN")
 
-  const data = JSON.parse(await readFile(new URL("enrollment-data.json", import.meta.url), "utf8"))
-  const prompt = enrollmentPrompt(data)
+  const data = JSON.parse(await readFile(new URL("../enrollment-admin-demo/enrollment-data.json", import.meta.url), "utf8"))
+  const prompt = adminPrompt(data)
   const headers = {
     Authorization: `Bearer ${token}`,
     "Content-Type": "application/json",
@@ -90,20 +93,21 @@ async function main() {
 
   const agent = await catalogRequest(agentUrl, headers, { name: agentName })
   if (agent.id !== agentId || agent.tenant_id !== tenantId || agent.name !== agentName) {
-    throw new Error("The Orchestrator returned an unexpected enrollment agent")
+    throw new Error("The Orchestrator returned an unexpected admin agent")
   }
-  await catalogRequest(revisionUrl, headers, { model, system_prompt: prompt })
+  await catalogRequest(revisionUrl, headers, { model, system_prompt: prompt, mcp_servers: mcpServers })
   const revision = await catalogRequest(revisionUrl, headers)
   if (revision.id !== revisionId || revision.tenant_id !== tenantId || revision.agent_id !== agentId ||
-      revision.model !== model || revision.system_prompt !== prompt || Object.keys(revision.mcp_servers ?? {}).length) {
-    throw new Error("The stored enrollment agent revision does not match the requested configuration")
+      revision.model !== model || revision.system_prompt !== prompt ||
+      Object.keys(revision.mcp_servers ?? {}).length !== 1 || revision.mcp_servers?.ontology !== mcpServers.ontology) {
+    throw new Error("The stored admin agent revision does not match the requested configuration")
   }
-  console.log(`Enrollment agent ${agentId}, revision ${revisionId}, is ready for tenant ${tenantId} with ${model}.`)
+  console.log(`Admin agent ${agentId}, revision ${revisionId}, is ready for tenant ${tenantId} with ${model}.`)
 }
 
 try {
   await main()
 } catch (error) {
-  console.error(`Enrollment catalog setup failed: ${error.message}`)
+  console.error(`Admin catalog setup failed: ${error.message}`)
   process.exitCode = 1
 }

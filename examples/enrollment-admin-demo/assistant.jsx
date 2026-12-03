@@ -3,11 +3,12 @@ import { createRoot } from "react-dom/client"
 import MarkdownIt from "markdown-it"
 import { AgentChat } from "@collegevine/trellis-app-sdk/agent-ui"
 
-const storageKey = "trellis-enrollment-assistant-native-chat-v1"
+const storageKey = "trellis-enrollment-admin-agent-chat-v1"
 const suggestions = [
   "How are applications tracking?",
   "Where are we losing applicants?",
-  "Which campus needs attention?"
+  "Which campus needs attention?",
+  "Show the seeded record"
 ]
 const agent = { name: "Enrollment assistant", avatar: "✳" }
 const markdown = new MarkdownIt({ html: false }).disable("image")

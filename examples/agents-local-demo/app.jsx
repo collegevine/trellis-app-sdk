@@ -1,14 +1,14 @@
 import { createRoot } from "react-dom/client"
 import { AgentChat } from "@collegevine/trellis-app-sdk/agent-ui"
 
-const localKey = "trellis-agent-demo-conversations-v1"
+const localKey = "trellis-admin-demo-conversations-v1"
 const pageSize = 15
 const workflows = [
   { prompt: "Show the seeded record", description: "Read a synthetic record through protected MCP." },
   { prompt: "Ask me which campus to use", description: "Answer a question and resume the turn." },
-  { prompt: "Run a long task", description: "Try stopping an active execution." }
+  { prompt: "Compare enrollment conversion across campuses", description: "Compare the synthetic campus figures or stop the turn while it runs." }
 ]
-const agent = { name: "Local agent", avatar: "✳" }
+const agent = { name: "Local Trellis Admin", avatar: "✳" }
 const views = new Map()
 const storage = readStorage()
 const root = createRoot(document.getElementById("app"))
@@ -320,7 +320,7 @@ function ConversationPane({ view, selected }) {
         emptyState={!view.historyLoaded ? "Loading conversation…" : (
           <div className="welcome">
             <h3>Try an agent conversation</h3>
-            <p>Show the seeded record through protected MCP, answer an agent question, or stop a long task.</p>
+            <p>Read a synthetic record through protected MCP, answer an agent question, or compare enrollment across campuses.</p>
           </div>
         )}
         onSend={(text) => submit(view, text)}
@@ -366,7 +366,7 @@ function Workspace({ view }) {
         </div>
         <div className="environment">
           <span className="environment-dot" data-ready={ready} aria-hidden="true" />
-          <div><strong>Local pilot</strong><p>Scripted model · Synthetic records</p></div>
+          <div><strong>Local pilot</strong><p>Live model · Synthetic records</p></div>
         </div>
       </aside>
       <main className="main-pane">
