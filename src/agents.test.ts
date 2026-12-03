@@ -1,0 +1,260 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import {
+  cancelAgentExecution,
+  closeAgentConversation,
+  getAgentConversationHistory,
+  getAgentExecution,
+  listAgentInputRequests,
+  respondToAgentInputRequest,
+  submitAgentExecution,
+  TrellisAppApiError
+} from "./index.js"
+import { SESSION_COOKIE, type SessionCookie } from "./auth/cookies.js"
+import { runWithRequest } from "./context.js"
+import { signedCookieHeader } from "./cookies.js"
+
+const BASE_URL = "https://api.example.com/trellis/apps/api/v1"
+const OPERATOR_TOKEN = "tau_operator"
+const SECRET = "tas_deployment"
+const CONVERSATION_ID = "conversation-a"
+const EXECUTION_ID = "3e511f3a-5e63-4e73-91e4-65f1106c59ea"
+const HISTORY_ID = "351ff4dd-b467-4612-ba96-2b733efd2db1"
+const INPUT_ID = "d1d7d534-e1ad-410b-8eb3-4e9e4c723a89"
+const CONTINUATION_ID = "3f225620-9f65-44ea-bdc4-d072f40e943b"
+const ACCEPTED_AT = "2026-12-02T20:00:00Z"
+const SESSION = { historyId: HISTORY_ID }
+const CURSOR = "AAAAAAAAAAAAAAAAbcdefghijk_-0123"
+const CONVERSATION_PATH = `agents/conversations/${CONVERSATION_ID}`
+const EXECUTION_PATH = `${CONVERSATION_PATH}/executions/${EXECUTION_ID}`
+const INPUT_PATH = `${EXECUTION_PATH}/user-input-requests`
+const HISTORY_QUERY = `?history_id=${HISTORY_ID}`
+const EXECUTION_INPUT = { text: "Compare these options.", idempotencyKey: "turn-1" }
+
+const fetchMock = vi.fn<typeof fetch>()
+
+beforeEach(() => {
+  vi.stubGlobal("fetch", fetchMock)
+  vi.stubEnv("TRELLIS_APP_API_URL", BASE_URL)
+  vi.stubEnv("TRELLIS_APP_API_SECRET", SECRET)
+  vi.stubEnv("TRELLIS_APP_AUTH_MODE", "authenticated")
+  fetchMock.mockReset()
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
+})
+
+describe("agent executions", () => {
+  it("submits and retries the same text with the caller's idempotency key and both credentials", async () => {
+    const receipt = { id: EXECUTION_ID, history_id: HISTORY_ID, accepted_at: ACCEPTED_AT }
+    fetchMock.mockImplementation(async () => jsonResponse(202, { data: receipt }))
+
+    await withSession(async () => {
+      expect(await submitAgentExecution(CONVERSATION_ID, EXECUTION_INPUT)).toEqual(receipt)
+      expect(await submitAgentExecution(CONVERSATION_ID, EXECUTION_INPUT)).toEqual(receipt)
+    })
+
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(fetchMock.mock.calls[0]).toEqual(fetchMock.mock.calls[1])
+    expectRequest(`${CONVERSATION_PATH}/executions`, "POST", {
+      input: { text: EXECUTION_INPUT.text }
+    })
+    expect(fetchMock.mock.calls[0]![1]?.headers).toMatchObject({
+      "Idempotency-Key": EXECUTION_INPUT.idempotencyKey
+    })
+  })
+
+  it("preserves Retry-After so the caller can retry without submitting again automatically", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(429, { error: "execution_capacity" }, { "Retry-After": "5" })
+    )
+
+    await expect(withSession(() => submitAgentExecution(CONVERSATION_ID, EXECUTION_INPUT)))
+      .rejects.toMatchObject({
+        name: "TrellisAppApiError",
+        status: 429,
+        body: { error: "execution_capacity" },
+        retryAfter: "5"
+      })
+    expect(fetchMock).toHaveBeenCalledOnce()
+  })
+
+  it("polls a pinned execution and returns its saved text without renaming wire fields", async () => {
+    const execution = {
+      id: EXECUTION_ID,
+      accepted_at: ACCEPTED_AT,
+      status: "completed",
+      ended_at: ACCEPTED_AT,
+      result: { text: "I recommend option A." }
+    }
+    fetchMock.mockResolvedValue(jsonResponse(200, { data: execution }))
+
+    expect(await withSession(() => getAgentExecution(CONVERSATION_ID, EXECUTION_ID, SESSION)))
+      .toEqual(execution)
+    expectRequest(`${EXECUTION_PATH}${HISTORY_QUERY}`, "GET")
+  })
+
+  it("gets current history by default and pins pagination to the selected history handle", async () => {
+    const page = {
+      conversation_id: CONVERSATION_ID,
+      history_id: HISTORY_ID,
+      previous_history_id: "older-history",
+      created_at: ACCEPTED_AT,
+      entries: [],
+      pending_input_requests: [],
+      has_more_pending_input_requests: false,
+      next_before: CURSOR
+    }
+    fetchMock.mockImplementation(async () => jsonResponse(200, { data: page }))
+
+    await withSession(async () => {
+      expect(await getAgentConversationHistory(CONVERSATION_ID)).toEqual(page)
+      expect(await getAgentConversationHistory(CONVERSATION_ID, {
+        historyId: HISTORY_ID,
+        before: CURSOR,
+        limit: 20
+      })).toEqual(page)
+    })
+
+    expectRequest(CONVERSATION_PATH, "GET")
+    const [url, init] = fetchMock.mock.calls[1]!
+    expect(new URL(String(url)).pathname).toBe(new URL(`${BASE_URL}/${CONVERSATION_PATH}`).pathname)
+    expect(Object.fromEntries(new URL(String(url)).searchParams)).toEqual({
+      history_id: HISTORY_ID,
+      before: CURSOR,
+      limit: "20"
+    })
+    expect(init?.method).toBe("GET")
+  })
+})
+
+describe("agent input and lifecycle controls", () => {
+  const question = {
+    id: INPUT_ID,
+    kind: "question",
+    status: "pending",
+    question: { questions: [{ id: "campus_code", text: "Which campus?" }] }
+  }
+  const approval = {
+    id: INPUT_ID,
+    kind: "tool_approval",
+    status: "pending",
+    tool_approval: { tool_name: "lookup", arguments: { campus_code: "north" } }
+  }
+
+  it("lists both kinds of typed input for the pinned execution", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, { data: { user_input_requests: [question, approval] } }))
+
+    expect(await withSession(() => listAgentInputRequests(CONVERSATION_ID, EXECUTION_ID, SESSION)))
+      .toEqual([question, approval])
+    expectRequest(`${INPUT_PATH}${HISTORY_QUERY}`, "GET")
+  })
+
+  it("uses PUT for question answers, preserving question IDs and the continuation handle", async () => {
+    const response = { outcome: "answered" as const, answers: { campus_code: "North" } }
+    const answered = { ...question, status: "resolved", response, continuation_execution_id: CONTINUATION_ID }
+    fetchMock.mockResolvedValue(jsonResponse(202, { data: answered }))
+
+    expect(await withSession(() => respondToAgentInputRequest(
+      CONVERSATION_ID, EXECUTION_ID, INPUT_ID, response, SESSION
+    ))).toEqual(answered)
+    expectRequest(`${INPUT_PATH}/${INPUT_ID}/response${HISTORY_QUERY}`, "PUT", { response })
+  })
+
+  it("sends a typed approval denial with an optional reason and no answers", async () => {
+    const response = { outcome: "denied" as const, reason: "Outside the task's scope" }
+    const denied = { ...approval, status: "resolved", response }
+    fetchMock.mockResolvedValue(jsonResponse(202, { data: denied }))
+
+    expect(await withSession(() => respondToAgentInputRequest(
+      CONVERSATION_ID, EXECUTION_ID, INPUT_ID, response, SESSION
+    ))).toEqual(denied)
+    expectRequest(`${INPUT_PATH}/${INPUT_ID}/response${HISTORY_QUERY}`, "PUT", { response })
+  })
+
+  it.each([
+    [`${EXECUTION_PATH}/cancel`, () => cancelAgentExecution(CONVERSATION_ID, EXECUTION_ID, SESSION)],
+    [`${CONVERSATION_PATH}/close`, () => closeAgentConversation(CONVERSATION_ID, SESSION)]
+  ])("treats an empty 204 from %s as success", async (path, run) => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 204 }))
+
+    await expect(withSession(run)).resolves.toBeUndefined()
+    expectRequest(`${path}${HISTORY_QUERY}`, "POST")
+  })
+
+  it("keeps the normal typed API error for an unsuccessful control request", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(404, { error: "execution_not_found" }))
+
+    const failure = withSession(() => cancelAgentExecution(CONVERSATION_ID, EXECUTION_ID, SESSION))
+    await expect(failure).rejects.toBeInstanceOf(TrellisAppApiError)
+    await expect(failure).rejects.toMatchObject({ status: 404, body: { error: "execution_not_found" } })
+  })
+
+  it("rejects an unexpected 200 HTML response instead of reporting a successful close", async () => {
+    fetchMock.mockResolvedValue(new Response("<html>Sign in</html>", { status: 200 }))
+
+    await expect(withSession(() => closeAgentConversation(CONVERSATION_ID, SESSION)))
+      .rejects.toMatchObject({ name: "TrellisAppApiError", status: 200 })
+  })
+})
+
+describe("agent access", () => {
+  it("rejects anonymous deployments for every operation before sending credentials", async () => {
+    vi.stubEnv("TRELLIS_APP_AUTH_MODE", "anonymous")
+    const calls = [
+      submitAgentExecution(CONVERSATION_ID, EXECUTION_INPUT),
+      getAgentExecution(CONVERSATION_ID, EXECUTION_ID, SESSION),
+      getAgentConversationHistory(CONVERSATION_ID),
+      listAgentInputRequests(CONVERSATION_ID, EXECUTION_ID, SESSION),
+      respondToAgentInputRequest(CONVERSATION_ID, EXECUTION_ID, INPUT_ID, { outcome: "approved" }, SESSION),
+      cancelAgentExecution(CONVERSATION_ID, EXECUTION_ID, SESSION),
+      closeAgentConversation(CONVERSATION_ID, SESSION)
+    ]
+    await Promise.all(calls.map(call => expect(call).rejects.toMatchObject({ status: 401 })))
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it("does not allow a path ID to resolve to another API route", async () => {
+    await withSession(async () => {
+      await expect(getAgentConversationHistory("..")).rejects.toMatchObject({ status: 400 })
+      await expect(getAgentExecution(CONVERSATION_ID, "..", SESSION)).rejects.toMatchObject({ status: 400 })
+      await expect(respondToAgentInputRequest(
+        CONVERSATION_ID, EXECUTION_ID, ".", { outcome: "dismissed" }, SESSION
+      )).rejects.toMatchObject({ status: 400 })
+    })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+})
+
+function withSession<T>(run: () => T): T {
+  const session: SessionCookie = {
+    accessToken: OPERATOR_TOKEN,
+    expiresAt: Math.floor(Date.now() / 1000) + 300,
+    user: { name: "Test operator", emailHashes: [], subjectType: "hq_user" }
+  }
+  const cookie = signedCookieHeader({ name: SESSION_COOKIE, value: session, maxAgeSeconds: 300 }).split(";")[0]!
+  const request = new Request("http://localhost/", { headers: { cookie } })
+  return runWithRequest({ request }, run)
+}
+
+function jsonResponse(status: number, body: unknown, headers?: Record<string, string>): Response {
+  return Response.json(body, { status, headers })
+}
+
+function expectRequest(path: string, method: string, body?: unknown): void {
+  const [url, init] = fetchMock.mock.calls[0]!
+  expect(url).toBe(`${BASE_URL}/${path}`)
+  expect(init?.method).toBe(method)
+  expect(init?.headers).toMatchObject({
+    Authorization: `Bearer ${OPERATOR_TOKEN}`,
+    "X-Deployment-Secret": SECRET,
+    Accept: "application/json"
+  })
+  if (body === undefined) {
+    expect(init?.body).toBeUndefined()
+  } else {
+    expect(init?.headers).toMatchObject({ "Content-Type": "application/json" })
+    expect(JSON.parse(String(init?.body))).toEqual(body)
+  }
+}

@@ -476,6 +476,51 @@ new time has to be after each file's last write and at most 365 days after the
 last write; when it's outside that range for any one file, the whole operation
 is aborted.
 
+### Agent conversations
+
+Call the App's configured agent from a server loader or action. These functions
+require an authenticated deployment and a signed-in HQ operator authorized for
+the Apps Invoking Agents pilot. They use the existing signed session and
+deployment secret.
+
+```ts
+import {
+  getAgentConversationHistory,
+  getAgentExecution,
+  listAgentInputRequests,
+  submitAgentExecution
+} from "@collegevine/trellis-app-sdk"
+
+const receipt = await submitAgentExecution(conversationId, {
+  text: "Summarize the rows for this term.",
+  idempotencyKey: turnId
+})
+
+const selection = { historyId: receipt.history_id }
+const execution = await getAgentExecution(conversationId, receipt.id, selection)
+const requests = await listAgentInputRequests(conversationId, receipt.id, selection)
+const history = await getAgentConversationHistory(conversationId, { ...selection, limit: 20 })
+```
+
+Keep the conversation ID for the chat and use a new idempotency key for each
+new turn. Retry the same text with the same key. If the API returns `429`,
+`TrellisAppApiError.retryAfter` carries its `Retry-After` header when present.
+
+`getAgentExecution` reads the status once. The saved reply is available in
+`result.text` when the API returns it. The history page contains accepted
+events, saved output, and pending input summaries. Send `next_before` as
+`before` with the page's `history_id` to read older entries. Use
+`previous_history_id`, when provided, to read an older session in the same
+conversation.
+
+Use `respondToAgentInputRequest(conversationId, executionId, requestId,
+response, selection)` to answer or dismiss a question or to approve or deny a
+tool request. For `answered`, send an `answers` object with one string value
+per question ID. Poll any returned `continuation_execution_id` with the same
+history selection. `cancelAgentExecution(conversationId, executionId, selection)`
+cancels a turn. `closeAgentConversation(conversationId, selection)` closes the
+selected session and keeps its history readable.
+
 ### Tasks
 
 Tasks are instructions an agent carries out for the constituents its filters
@@ -642,3 +687,19 @@ permission tests skip when the fixture lacks the `no_team` or
 The Rails test also posts a foreign `product_id` and expects Rails to ignore it.
 The SDK cannot send that field, so `src/missions.test.ts` checks that request
 bodies carry named inputs only.
+
+The agent conversation suite exercises the SDK against the local Rails,
+Orchestrator, Docker Harness, and Trellis Tools pilot. Start the synthetic
+pilot with the scripted model and point the test at its `fixture-public.json`.
+Keep `fixture-credentials.json` alongside it, outside the repository. The test
+requires the synthetic pilot school and a loopback Rails URL.
+
+```bash
+APP_AGENT_CONVERSATION_FIXTURE=/path/to/fixture-public.json npm run test:e2e:agents
+```
+
+Set `APP_AGENT_CONVERSATION_CANCEL_READY` to the scripted model's ready marker
+to confirm the model received the turn before cancellation. To exercise
+approval decisions, set `APP_AGENT_CONVERSATION_APPROVAL_SEEDER` to the local
+proposal seeder and `APPS_LOCAL_TEST_DATABASE_URL` to the disposable
+Orchestrator database it uses.

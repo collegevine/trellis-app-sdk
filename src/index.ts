@@ -58,6 +58,33 @@ export { getConstituentProperties } from "./constituent-properties.js"
 export type { ConstituentProperties } from "./constituent-properties.js"
 
 export {
+  cancelAgentExecution,
+  closeAgentConversation,
+  getAgentConversationHistory,
+  getAgentExecution,
+  listAgentInputRequests,
+  respondToAgentInputRequest,
+  submitAgentExecution
+} from "./agents.js"
+export type {
+  AgentConversationEntry,
+  AgentConversationHistory,
+  AgentConversationHistoryOptions,
+  AgentExecution,
+  AgentExecutionReceipt,
+  AgentExecutionStatus,
+  AgentHistorySelection,
+  AgentInputKind,
+  AgentInputRequest,
+  AgentInputRequestSummary,
+  AgentInputResponse,
+  AgentInputStatus,
+  AgentPendingInputRequest,
+  AgentQuestion,
+  SubmitAgentExecutionInput
+} from "./agents.js"
+
+export {
   cancelTask,
   createTask,
   getTask,
