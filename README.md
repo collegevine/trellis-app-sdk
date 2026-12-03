@@ -502,8 +502,9 @@ const requests = await listAgentInputRequests(conversationId, receipt.id, select
 const history = await getAgentConversationHistory(conversationId, { ...selection, limit: 20 })
 ```
 
-Keep the conversation ID for the chat and use a new idempotency key for each
-new turn. Retry the same text with the same key. If the API returns `429`,
+Keep the conversation ID for the chat and use a new idempotency key of 1–128
+visible ASCII characters for each turn. Retry the same text with the same key.
+If the API returns `429`,
 `TrellisAppApiError.retryAfter` carries its `Retry-After` header when present.
 
 `getAgentExecution` reads the status once. The saved reply is available in
@@ -516,8 +517,12 @@ conversation.
 Use `respondToAgentInputRequest(conversationId, executionId, requestId,
 response, selection)` to answer or dismiss a question or to approve or deny a
 tool request. For `answered`, send an `answers` object with one string value
-per question ID. Poll any returned `continuation_execution_id` with the same
-history selection. `cancelAgentExecution(conversationId, executionId, selection)`
+per question ID. An identical retry under the same authorization grant
+returns the recorded response. If Rails returns `409` with
+`conversation_grant_changed`, read the original request with
+`listAgentInputRequests` to check whether the response was recorded. Poll any
+returned `continuation_execution_id` with the same history selection.
+`cancelAgentExecution(conversationId, executionId, selection)`
 cancels a turn. `closeAgentConversation(conversationId, selection)` closes the
 selected session and keeps its history readable.
 

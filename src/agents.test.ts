@@ -65,6 +65,25 @@ describe("agent executions", () => {
     })
   })
 
+  it.each(["!", "~".repeat(128)])("preserves visible ASCII idempotency keys at the length boundaries", async (idempotencyKey) => {
+    fetchMock.mockResolvedValue(jsonResponse(202, { data: { id: EXECUTION_ID } }))
+
+    await withSession(() => submitAgentExecution(CONVERSATION_ID, { ...EXECUTION_INPUT, idempotencyKey }))
+
+    const headers = new Headers(fetchMock.mock.calls[0]![1]?.headers)
+    expect(headers.get("Idempotency-Key")).toBe(idempotencyKey)
+  })
+
+  it.each(["", " turn-1", "turn-1 ", "turn 1", "turn-1\n", "turn-1\r", "turn-1\t", "café", "\x7f", "a".repeat(129)])(
+    "rejects invalid idempotency key %j before Fetch can normalize it",
+    async (idempotencyKey) => {
+      await expect(withSession(() => submitAgentExecution(CONVERSATION_ID, { ...EXECUTION_INPUT, idempotencyKey })))
+        .rejects.toMatchObject({ name: "TrellisAppApiError", status: 400, body: { error: "invalid_request" } })
+
+      expect(fetchMock).not.toHaveBeenCalled()
+    }
+  )
+
   it("preserves Retry-After so the caller can retry without submitting again automatically", async () => {
     fetchMock.mockResolvedValue(
       jsonResponse(429, { error: "execution_capacity" }, { "Retry-After": "5" })
@@ -127,6 +146,15 @@ describe("agent executions", () => {
     })
     expect(init?.method).toBe("GET")
   })
+
+  it("rejects a pagination cursor without its history handle before fetching", async () => {
+    await expect(withSession(
+      // @ts-expect-error A cursor always requires a history ID.
+      () => getAgentConversationHistory(CONVERSATION_ID, { before: CURSOR })
+    )).rejects.toMatchObject({ name: "TrellisAppApiError", status: 400, body: { error: "invalid_request" } })
+
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
 })
 
 describe("agent input and lifecycle controls", () => {
@@ -160,6 +188,24 @@ describe("agent input and lifecycle controls", () => {
       CONVERSATION_ID, EXECUTION_ID, INPUT_ID, response, SESSION
     ))).toEqual(answered)
     expectRequest(`${INPUT_PATH}/${INPUT_ID}/response${HISTORY_QUERY}`, "PUT", { response })
+  })
+
+  it("surfaces a grant change and can still read the previous grant's recorded response", async () => {
+    const response = { outcome: "answered" as const, answers: { campus_code: "North" } }
+    const recorded = { ...question, status: "resolved", response }
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(409, { error: "conversation_grant_changed" }))
+      .mockResolvedValueOnce(jsonResponse(200, { data: { user_input_requests: [recorded] } }))
+
+    await expect(withSession(() => respondToAgentInputRequest(
+      CONVERSATION_ID, EXECUTION_ID, INPUT_ID, response, SESSION
+    ))).rejects.toMatchObject({ status: 409, body: { error: "conversation_grant_changed" } })
+    expect(fetchMock).toHaveBeenCalledOnce()
+
+    expect(await withSession(() => listAgentInputRequests(CONVERSATION_ID, EXECUTION_ID, SESSION)))
+      .toEqual([recorded])
+    expect(fetchMock).toHaveBeenLastCalledWith(`${BASE_URL}/${INPUT_PATH}${HISTORY_QUERY}`,
+      expect.objectContaining({ method: "GET" }))
   })
 
   it("sends a typed approval denial with an optional reason and no answers", async () => {

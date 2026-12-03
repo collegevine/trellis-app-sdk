@@ -13,7 +13,7 @@ const OPERATION = "Agent conversations"
 export interface SubmitAgentExecutionInput {
   /** Nonblank text, up to 16,384 characters. */
   text: string
-  /** Reuse this key only when retrying the same turn. */
+  /** 1–128 visible ASCII characters. Reuse the key only for the same turn. */
   idempotencyKey: string
 }
 
@@ -43,15 +43,19 @@ export interface AgentHistorySelection {
   historyId: string
 }
 
-/** Options for paging through a conversation's history. */
-export interface AgentConversationHistoryOptions {
+/**
+ * Options for paging through a conversation's history.
+ * Pass the previous page's `next_before` together with its `history_id`.
+ */
+export type AgentConversationHistoryOptions = {
   /** Omit to open the current history; use `previous_history_id` to open an older binding. */
   historyId?: string
-  /** Pass the previous page's `next_before` together with its `history_id`. */
-  before?: string
   /** 1–50; the API defaults to 20. */
   limit?: number
-}
+} & (
+  | { before?: never }
+  | { historyId: string; before?: string }
+)
 
 export type AgentInputKind = "question" | "tool_approval"
 export type AgentInputStatus = "pending" | "resolved" | "expired"
@@ -145,6 +149,14 @@ export async function submitAgentExecution(
   { text, idempotencyKey }: SubmitAgentExecutionInput
 ): Promise<AgentExecutionReceipt> {
   requireAuthenticatedMode(OPERATION)
+  if (
+    typeof idempotencyKey !== "string" || idempotencyKey.length === 0 ||
+    idempotencyKey.length > 128 || /[^!-~]/.test(idempotencyKey)
+  ) {
+    throw new TrellisAppApiError(
+      "Idempotency key must contain 1–128 visible ASCII characters", 400, { error: "invalid_request" }
+    )
+  }
   return request<AgentExecutionReceipt>(`${conversationPath(conversationId)}/executions`, {
     method: "POST",
     body: { input: { text } },
@@ -168,6 +180,9 @@ export async function getAgentConversationHistory(
   options: AgentConversationHistoryOptions = {}
 ): Promise<AgentConversationHistory> {
   requireAuthenticatedMode(OPERATION)
+  if (options.before !== undefined && !options.historyId) {
+    throw new TrellisAppApiError("A history ID is required when paging before a cursor", 400, { error: "invalid_request" })
+  }
   const query = queryString({ history_id: options.historyId, before: options.before, limit: options.limit })
   return request<AgentConversationHistory>(`${conversationPath(conversationId)}${query}`)
 }
@@ -188,8 +203,10 @@ export async function listAgentInputRequests(
 /**
  * Record an input response for an execution. Server-only.
  * For an answer, give one string value per question ID. An identical retry
- * returns the recorded result. Poll any `continuation_execution_id` with the
- * same history handle.
+ * under the same grant returns the recorded result. If a grant change causes
+ * HTTP 409 `conversation_grant_changed`, use {@link listAgentInputRequests}
+ * with the original execution and history IDs to check whether the response
+ * was recorded. Poll any `continuation_execution_id` with the same history handle.
  */
 export async function respondToAgentInputRequest(
   conversationId: string,

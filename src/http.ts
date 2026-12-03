@@ -10,13 +10,13 @@ import { currentRequest } from "./context.js"
 import { loggedApiFetch } from "./api-log.js"
 
 /**
- * Thrown by SDK calls on a non-2xx response or an unexpected success response.
+ * Thrown by SDK calls on validation failures, non-2xx responses, or unexpected success responses.
  * Inspect `status` and `body` to branch on the specific failure.
  * `body` is the parsed error payload, typically `{ error: "<code>" }`, whose
  * codes are documented per function.
  */
 export class TrellisAppApiError extends Error {
-  /** HTTP status code of the failed response. */
+  /** HTTP status code associated with the failure. */
   readonly status: number
   /** Parsed response body, typically `{ error: "<code>" }`. */
   readonly body: unknown
