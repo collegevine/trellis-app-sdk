@@ -287,19 +287,6 @@ function close(view) {
   })
 }
 
-const responseLabels = {
-  answered: "Answered the agent’s question.",
-  dismissed: "Dismissed the agent’s question.",
-  approved: "Approved the tool call.",
-  denied: "Denied the tool call."
-}
-
-function chatEntry(entry) {
-  if (entry.event.kind !== "user-input-response") return entry
-  const outcome = entry.event.input_request?.outcome
-  return { ...entry, event: { ...entry.event, text: responseLabels[outcome] ?? "Responded to the agent." } }
-}
-
 function ConversationPane({ view, selected }) {
   const { record } = view
   const sendDisabled = view.busy || !view.historyLoaded
@@ -324,7 +311,7 @@ function ConversationPane({ view, selected }) {
       )}
       <AgentChat
         agent={agent}
-        entries={view.entries.toReversed().map(chatEntry)}
+        entries={view.entries.toReversed()}
         inputRequests={view.requests}
         closed={record.closed}
         error={view.error || view.refreshError}
