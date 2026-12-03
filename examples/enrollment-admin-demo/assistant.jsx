@@ -2,14 +2,15 @@ import { useEffect, useRef, useState } from "react"
 import { createRoot } from "react-dom/client"
 import MarkdownIt from "markdown-it"
 import { AgentChat } from "@collegevine/trellis-app-sdk/agent-ui"
+import { followAgentExecution, keepStreamingOutput } from "../shared/agent-execution-stream.mjs"
 
-const storageKey = "trellis-enrollment-admin-agent-chat-v1"
+const storageKey = "trellis-enrollment-admin-agent-chat-v2"
 const suggestions = [
   "How are applications tracking?",
   "Where are we losing applicants?",
-  "Which campus needs attention?",
-  "Show the seeded record"
+  "Which campus needs attention?"
 ]
+const aidAnalysisSuggestion = "Where should North Campus focus next cycle?"
 const agent = { name: "Enrollment assistant", avatar: "✳" }
 const markdown = new MarkdownIt({ html: false }).disable("image")
 
@@ -85,6 +86,7 @@ async function callApi(signal, route, { query, body } = {}) {
 function errorText(cause) {
   if (cause.retrySeconds > 0) return `${cause.message} Retry in ${cause.retrySeconds} seconds.`
   if (cause instanceof ApiError) return cause.message
+  if (cause.name === "AgentStreamError" || cause.name === "AgentExecutionStreamProtocolError") return cause.message
   if (cause.name === "TimeoutError") return "The local assistant took too long to respond. Try again."
   return "Couldn’t reach the local assistant. Check that the demo is running and try again."
 }
@@ -95,18 +97,6 @@ function isActive({ output }) {
 
 function queuedEntry(id, accepted_at, event) {
   return { id, accepted_at, event: { id, ...event }, output: { status: "pending" } }
-}
-
-function waitForPoll(milliseconds, signal) {
-  return new Promise(resolve => {
-    function done() {
-      clearTimeout(timer)
-      signal.removeEventListener("abort", done)
-      resolve()
-    }
-    const timer = setTimeout(done, milliseconds)
-    signal.addEventListener("abort", done, { once: true })
-  })
 }
 
 function renderEvent(text, { event }) {
@@ -143,13 +133,13 @@ function EnrollmentAssistant() {
         </div>
         <button type="button" className="trellis-agent-button" onClick={beginNewChat}>New chat</button>
       </div>
-      <EnrollmentConversation key={chat.id} chat={chat} />
+      <EnrollmentConversation key={chat.id} chat={chat} context={context} />
       <p className="ea-demo-note">Synthetic data · Live model</p>
     </>
   )
 }
 
-function EnrollmentConversation({ chat }) {
+function EnrollmentConversation({ chat, context }) {
   const [state, setState] = useState(() => ({
     historyId: chat.historyId,
     entries: [],
@@ -162,7 +152,7 @@ function EnrollmentConversation({ chat }) {
   const latest = useRef(state)
   const lifetime = useRef(null)
   const retry = useRef(null)
-  const polling = useRef(new Map())
+  const streams = useRef(new Map())
   const resolved = useRef(new Set())
 
   function update(patch) {
@@ -193,71 +183,66 @@ function EnrollmentConversation({ chat }) {
 
   function followTurn(signal, historyId, executionId) {
     const key = `${historyId}/${executionId}`
-    if (polling.current.has(key)) return
-    const task = pollTurn(signal, historyId, executionId)
-    polling.current.set(key, task)
-    void task.finally(() => polling.current.delete(key))
+    if (streams.current.has(key) || latest.current.closed) return
+    const controller = new AbortController()
+    const streamSignal = AbortSignal.any([signal, controller.signal])
+    const query = scope(historyId, { executionId })
+    function updateOutput(output) {
+      if (!current(streamSignal, historyId) || latest.current.closed) return
+      update({ entries: latest.current.entries.map(entry => entry.id === executionId ? {
+        ...entry, output: { ...entry.output, ...output }
+      } : entry) })
+    }
+    streams.current.set(key, controller)
+    void followAgentExecution({
+      query,
+      signal: streamSignal,
+      onPreview: text => updateOutput({ status: "running", text }),
+      onInput: async () => {
+        const details = await inputDetails(streamSignal, historyId, executionId)
+        if (current(streamSignal, historyId) && !latest.current.closed) {
+          update({ requests: replaceInputs(executionId, details) })
+        }
+      },
+      readExecution: () => callApi(streamSignal, "execution", { query }),
+      onExecution: value => updateOutput({
+        status: value.status, text: value.result?.text, reason: value.reason, ended_at: value.ended_at
+      })
+    }).catch(cause => {
+      if (current(streamSignal, historyId)) update({ error: errorText(cause) })
+    }).finally(() => {
+      if (streams.current.get(key) === controller) streams.current.delete(key)
+    })
   }
 
-  async function pollTurn(signal, historyId, executionId) {
-    let failedPolls = 0
-    while (current(signal, historyId) && !latest.current.closed) {
-      let retrySeconds = 0
-      try {
-        const [execution, inputs] = await Promise.allSettled([
-          callApi(signal, "execution", { query: scope(historyId, { executionId }) }),
-          inputDetails(signal, historyId, executionId)
-        ])
-        if (!current(signal, historyId) || latest.current.closed) return
-        if (execution.status === "rejected") throw execution.reason
-        const value = execution.value
-        const entries = latest.current.entries.map(entry => entry.id === executionId ? {
-          ...entry,
-          output: { status: value.status, text: value.result?.text, reason: value.reason, ended_at: value.ended_at }
-        } : entry)
-        update({
-          entries,
-          requests: inputs.status === "fulfilled" ? replaceInputs(executionId, inputs.value) : latest.current.requests,
-          error: inputs.status === "rejected" ? errorText(inputs.reason) : ""
-        })
-        if (value.status !== "pending" && value.status !== "running") return
-        failedPolls = 0
-      } catch (cause) {
-        if (!current(signal, historyId) || latest.current.closed) return
-        const permanent = cause.status >= 400 && cause.status < 500 && cause.status !== 429
-        update({
-          error: errorText(cause),
-          entries: permanent ? latest.current.entries.map(entry => entry.id === executionId ? {
-            ...entry, output: { status: "failed" }
-          } : entry) : latest.current.entries
-        })
-        if (permanent) return
-        failedPolls++
-        retrySeconds = cause.retrySeconds || 0
-      }
-      const wait = Math.max(retrySeconds * 1000, failedPolls ? Math.min(failedPolls * 1400, 6000) : 800)
-      await waitForPoll(wait, signal)
-    }
+  function stopStreams() {
+    for (const controller of streams.current.values()) controller.abort()
+    streams.current.clear()
   }
 
   async function loadHistory(signal, before, keepPages = false) {
     const historyId = latest.current.historyId
     const page = await callApi(signal, "history", { query: scope(historyId, { limit: 12, ...(before ? { before } : {}) }) })
     if (!current(signal, historyId)) return
-    const loaded = [...page.entries].reverse()
+    const displayed = new Map(latest.current.entries.map(entry => [entry.id, entry]))
+    const loaded = [...page.entries].reverse().map(entry => keepStreamingOutput(entry, displayed.get(entry.id)))
     const seen = new Set(loaded.map(({ id }) => id))
     const remaining = latest.current.entries.filter(({ id }) => !seen.has(id))
     const entries = before ? [...loaded, ...remaining] : keepPages ? [...remaining, ...loaded] : loaded
     const closed = Boolean(page.closed_at)
+    if (closed || (historyId && historyId !== page.history_id)) stopStreams()
     update({ entries, before: keepPages ? latest.current.before : page.next_before || "", historyId: page.history_id, closed })
     if (closed) return
     const pending = page.pending_input_requests ?? []
     const wanted = new Set(pending.map(({ id }) => id))
     const executionIds = [...new Set(pending.map(({ execution_id }) => execution_id))]
+    const previousRequests = latest.current.requests
     try {
       const groups = await Promise.all(executionIds.map(id => inputDetails(signal, page.history_id, id)))
       if (!current(signal, page.history_id)) return
-      update({ requests: groups.flat().filter(({ request }) => wanted.has(request.id) && !resolved.current.has(request.id)) })
+      if (latest.current.requests === previousRequests) {
+        update({ requests: groups.flat().filter(({ request }) => wanted.has(request.id) && !resolved.current.has(request.id)) })
+      }
     } finally {
       if (current(signal, page.history_id)) {
         for (const entry of latest.current.entries.filter(isActive)) followTurn(signal, page.history_id, entry.id)
@@ -275,7 +260,10 @@ function EnrollmentConversation({ chat }) {
         if (!controller.signal.aborted) update({ busy: false })
       })
     }
-    return () => controller.abort()
+    return () => {
+      controller.abort()
+      stopStreams()
+    }
   }, [chat.id, chat.historyId])
 
   async function perform(action) {
@@ -303,6 +291,7 @@ function EnrollmentConversation({ chat }) {
       } })
       if (signal.aborted) return
       const rebound = latest.current.historyId && latest.current.historyId !== receipt.history_id
+      if (rebound) stopStreams()
       const entries = rebound ? [] : latest.current.entries.filter(entry => entry.id !== receipt.id)
       const entry = queuedEntry(receipt.id, receipt.accepted_at, { kind: "app-request", text, enrollmentScope: viewName(context) })
       update({
@@ -322,6 +311,7 @@ function EnrollmentConversation({ chat }) {
       const historyId = latest.current.historyId
       await callApi(signal, "close", { body: scope(historyId) })
       if (!current(signal, historyId)) return
+      stopStreams()
       update({ closed: true, requests: [] })
       if (latest.current.entries.some(isActive)) await loadHistory(signal, undefined, true)
     })
@@ -336,10 +326,21 @@ function EnrollmentConversation({ chat }) {
       update({ requests: latest.current.requests.filter(({ request }) => request.id !== requestId) })
       const continuation = result.continuation_execution_id
       if (continuation && !latest.current.entries.some(({ id }) => id === continuation)) {
-        const entry = queuedEntry(continuation, new Date().toISOString(), { kind: "user-input-response" })
+        const entry = queuedEntry(continuation, new Date().toISOString(), {
+          kind: "user-input-response",
+          input_request: { id: requestId, kind: result.kind, status: "resolved", outcome: response.outcome }
+        })
         update({ entries: [...latest.current.entries, entry] })
         followTurn(signal, historyId, continuation)
       }
+    })
+  }
+
+  function cancel(executionId) {
+    return perform(async signal => {
+      const historyId = latest.current.historyId
+      await callApi(signal, "cancel", { body: scope(historyId, { executionId }) })
+      if (current(signal, historyId)) followTurn(signal, historyId, executionId)
     })
   }
 
@@ -352,13 +353,15 @@ function EnrollmentConversation({ chat }) {
       renderReply={renderReply}
       emptyState={state.busy && state.historyId ? "Loading conversation…" : "Ask about application trends, funnel drop-off, or campus performance."}
       inputRequests={state.requests}
-      suggestions={suggestions}
+      suggestions={context.termId === "fall-2025" && context.campusId === "north"
+        ? [aidAnalysisSuggestion, ...suggestions]
+        : suggestions}
       sendDisabled={state.busy}
       maxMessageLength={1000}
       closed={state.closed}
       error={state.error}
       onSend={send}
-      onCancel={executionId => perform(signal => callApi(signal, "cancel", { body: scope(latest.current.historyId, { executionId }) }))}
+      onCancel={cancel}
       onClose={state.historyId ? close : undefined}
       onLoadEarlier={state.before ? () => perform(signal => loadHistory(signal, state.before)) : undefined}
       onRespond={respond}

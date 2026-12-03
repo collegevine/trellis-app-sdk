@@ -1,8 +1,13 @@
 "use client"
 
-import { useEffect, useId, useRef, useState } from "react"
-import type { FormEvent, KeyboardEvent, ReactNode, UIEvent } from "react"
+import { MessageScroller } from "@shadcn/react/message-scroller"
+import { useId, useRef, useState } from "react"
+import type { FormEvent, KeyboardEvent, ReactNode } from "react"
 import type { AgentConversationEntry, AgentExecutionStatus, AgentInputRequest, AgentInputResponse } from "./agents.js"
+import {
+  Bubble, BubbleContent, Button, InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea,
+  Message, MessageContent
+} from "./agent-elements.js"
 import { AgentInputCard } from "./agent-ui-input.js"
 
 export { AgentInputCard } from "./agent-ui-input.js"
@@ -71,32 +76,52 @@ export interface AgentTranscriptProps {
 }
 
 /** Render accepted events and their saved output. */
-export function AgentTranscript({ entries, emptyState = "Start a conversation with this agent.", renderEvent, renderReply }: AgentTranscriptProps) {
+export function AgentTranscript(props: AgentTranscriptProps) {
   return (
     <div className="trellis-agent-transcript" role="log" aria-label="Conversation">
-      {entries.length === 0 && <div className="trellis-agent-empty">{emptyState}</div>}
-      {entries.map((entry) => {
-        const text = userEventText(entry.event)
-        return (
-          <article className="trellis-agent-turn" key={entry.id}>
-            {text && (
-              <div className="trellis-agent-message trellis-agent-message--user">
-                <span>You</span>
-                {renderEvent ? renderEvent(text, entry) : <p>{text}</p>}
-              </div>
-            )}
-            <div className="trellis-agent-message">
-              <span>Agent</span>
-              {entry.output.text && (renderReply ? renderReply(entry.output.text, entry) : <p>{entry.output.text}</p>)}
-              {(!entry.output.text || entry.output.status !== "completed") && (
-                <p className="trellis-agent-turn-status" data-status={entry.output.status}>{statusText[entry.output.status]}</p>
-              )}
-            </div>
-          </article>
-        )
-      })}
+      <TranscriptRows {...props} />
     </div>
   )
+}
+
+function TranscriptRows({
+  entries, emptyState = "Start a conversation with this agent.", renderEvent, renderReply, inScroller
+}: AgentTranscriptProps & { inScroller?: boolean }) {
+  if (!entries.length) {
+    return inScroller
+      ? <MessageScroller.Item className="trellis-agent-empty">{emptyState}</MessageScroller.Item>
+      : <div className="trellis-agent-empty">{emptyState}</div>
+  }
+
+  return entries.map((entry) => {
+    const text = userEventText(entry.event)
+    const turn = (
+      <article className="trellis-agent-turn" key={entry.id}>
+        {text && (
+          <Message align="end" className="trellis-agent-message trellis-agent-message--user">
+            <MessageContent>
+              <span className="trellis-agent-message-role">You</span>
+              <Bubble align="end" variant="muted" className="trellis-agent-user-bubble">
+                <BubbleContent className="trellis-agent-message-body">
+                  {renderEvent ? renderEvent(text, entry) : <p>{text}</p>}
+                </BubbleContent>
+              </Bubble>
+            </MessageContent>
+          </Message>
+        )}
+        <Message align="start" className="trellis-agent-message">
+          <MessageContent className="trellis-agent-message-body">
+            <span className="trellis-agent-message-role">Agent</span>
+            {entry.output.text && (renderReply ? renderReply(entry.output.text, entry) : <p>{entry.output.text}</p>)}
+            {(!entry.output.text || entry.output.status !== "completed") && (
+              <p className="trellis-agent-turn-status" data-status={entry.output.status}>{statusText[entry.output.status]}</p>
+            )}
+          </MessageContent>
+        </Message>
+      </article>
+    )
+    return inScroller ? <MessageScroller.Item key={entry.id} messageId={entry.id}>{turn}</MessageScroller.Item> : turn
+  })
 }
 
 export interface AgentComposerProps {
@@ -155,18 +180,20 @@ export function AgentComposer({ onSend, onStop, suggestions, disabled, sendDisab
       {suggestions?.length ? (
         <div className="trellis-agent-suggestions" aria-label="Suggested questions">
           {suggestions.map((suggestion, index) => (
-            <button key={`${index}:${suggestion}`} className="trellis-agent-button" type="button" disabled={blocked || !fitsMessageLimit(suggestion.trim(), maxMessageLength)} onClick={() => void send(suggestion)}>{suggestion}</button>
+            <Button key={`${index}:${suggestion}`} type="button" disabled={blocked || !fitsMessageLimit(suggestion.trim(), maxMessageLength)} onClick={() => void send(suggestion)}>{suggestion}</Button>
           ))}
         </div>
       ) : null}
       <label className="trellis-agent-visually-hidden" htmlFor={labelId}>Message</label>
-      <textarea id={labelId} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={handleKey} placeholder={placeholder} disabled={disabled} rows={2} aria-invalid={overLimit || undefined} aria-describedby={overLimit ? limitId : undefined} />
+      <InputGroup className="trellis-agent-prompt">
+        <InputGroupTextarea id={labelId} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={handleKey} placeholder={placeholder} disabled={disabled} rows={2} aria-invalid={overLimit || undefined} aria-describedby={overLimit ? limitId : undefined} />
+        <InputGroupAddon align="block-end" className="trellis-agent-composer-actions">
+          {onStop && <InputGroupButton type="button" disabled={disabled || stopAction.pending} onClick={() => void stopAction.run(onStop, "Couldn't stop the turn. Try again.")}>Stop</InputGroupButton>}
+          <InputGroupButton variant="default" type="submit" disabled={!canSendDraft}>{sendAction.pending ? "Sending…" : "Send"}</InputGroupButton>
+        </InputGroupAddon>
+      </InputGroup>
       {overLimit && <p id={limitId} className="trellis-agent-error" role="status">Message must be at most {maxMessageLength} characters.</p>}
-      <div className="trellis-agent-composer-actions">
-        {(sendAction.error || stopAction.error) && <p className="trellis-agent-error" role="alert">{sendAction.error || stopAction.error}</p>}
-        {onStop && <button className="trellis-agent-button" type="button" disabled={disabled || stopAction.pending} onClick={() => void stopAction.run(onStop, "Couldn't stop the turn. Try again.")}>Stop</button>}
-        <button className="trellis-agent-button trellis-agent-button--primary" type="submit" disabled={!canSendDraft}>{sendAction.pending ? "Sending…" : "Send"}</button>
-      </div>
+      {(sendAction.error || stopAction.error) && <p className="trellis-agent-error" role="alert">{sendAction.error || stopAction.error}</p>}
     </form>
   )
 }
@@ -201,19 +228,6 @@ export function AgentChat({ agent, entries, emptyState, renderEvent, renderReply
   const titleId = useId()
   const controls = useAction()
   const active = entries.findLast(({ output }) => output.status === "pending" || output.status === "running")
-  const scroller = useRef<HTMLDivElement>(null)
-  const atEnd = useRef(true)
-
-  useEffect(() => {
-    const container = scroller.current
-    if (container && atEnd.current) container.scrollTop = container.scrollHeight
-  }, [entries, inputRequests])
-
-  function trackScroll(event: UIEvent<HTMLDivElement>) {
-    const { scrollHeight, scrollTop, clientHeight } = event.currentTarget
-    atEnd.current = scrollHeight - scrollTop - clientHeight < 48
-  }
-
   return (
     <section className={chatClass("trellis-agent-chat", className)} aria-labelledby={titleId}>
       <header className="trellis-agent-chat-header">
@@ -221,15 +235,28 @@ export function AgentChat({ agent, entries, emptyState, renderEvent, renderReply
           <AgentAvatar agent={agent} />
           <div><h2 id={titleId}>{agent.name}</h2>{agent.description && <p>{agent.description}</p>}</div>
         </div>
-        {onClose && !closed && <button className="trellis-agent-button" type="button" disabled={controls.pending} onClick={() => void controls.run(onClose, "Couldn't close the conversation. Try again.")}>Close chat</button>}
+        {onClose && !closed && <Button type="button" disabled={controls.pending} onClick={() => void controls.run(onClose, "Couldn't close the conversation. Try again.")}>Close chat</Button>}
       </header>
-      <div className="trellis-agent-chat-content" ref={scroller} onScroll={trackScroll}>
-        {onLoadEarlier && <button className="trellis-agent-button" type="button" disabled={controls.pending} onClick={() => void controls.run(onLoadEarlier, "Couldn't load earlier messages. Try again.")}>Load earlier messages</button>}
-        <AgentTranscript entries={entries} emptyState={emptyState} renderEvent={renderEvent} renderReply={renderReply} />
-        {inputRequests?.map(({ executionId, request }) => (
-          <AgentInputCard key={request.id} request={request} disabled={closed || controls.pending} onRespond={onRespond ? (response) => onRespond(executionId, request.id, response) : undefined} />
-        ))}
-      </div>
+      <MessageScroller.Provider autoScroll>
+        <MessageScroller.Root className="trellis-agent-chat-scroller">
+          <MessageScroller.Viewport className="trellis-agent-chat-content" aria-label="Conversation messages">
+            <MessageScroller.Content className="trellis-agent-transcript" aria-label="Conversation" aria-relevant="additions text">
+              {onLoadEarlier && (
+                <MessageScroller.Item className="trellis-agent-load-earlier">
+                  <Button type="button" disabled={controls.pending} onClick={() => void controls.run(onLoadEarlier, "Couldn't load earlier messages. Try again.")}>Load earlier messages</Button>
+                </MessageScroller.Item>
+              )}
+              <TranscriptRows entries={entries} emptyState={emptyState} renderEvent={renderEvent} renderReply={renderReply} inScroller />
+              {inputRequests?.map(({ executionId, request }) => (
+                <MessageScroller.Item key={request.id} messageId={`input:${request.id}`}>
+                  <AgentInputCard request={request} disabled={closed || controls.pending} onRespond={onRespond ? (response) => onRespond(executionId, request.id, response) : undefined} />
+                </MessageScroller.Item>
+              ))}
+            </MessageScroller.Content>
+          </MessageScroller.Viewport>
+          <MessageScroller.Button className="trellis-agent-button trellis-agent-scroll-to-latest">Jump to latest</MessageScroller.Button>
+        </MessageScroller.Root>
+      </MessageScroller.Provider>
       {(error || controls.error) && <p className="trellis-agent-chat-error trellis-agent-error" role="alert">{error || controls.error}</p>}
       {closed ? <p className="trellis-agent-closed" role="status">Conversation closed.</p> : (
         <AgentComposer

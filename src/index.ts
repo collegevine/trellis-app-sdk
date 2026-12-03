@@ -60,6 +60,7 @@ export type { ConstituentProperties } from "./constituent-properties.js"
 export {
   cancelAgentExecution,
   closeAgentConversation,
+  createAgentExecutionStreamGrant,
   getAgentConversationHistory,
   getAgentExecution,
   listAgentInputRequests,
@@ -83,6 +84,7 @@ export type {
   AgentQuestion,
   SubmitAgentExecutionInput
 } from "./agents.js"
+export type { AgentExecutionStreamGrant } from "./agent-stream.js"
 
 export {
   cancelTask,

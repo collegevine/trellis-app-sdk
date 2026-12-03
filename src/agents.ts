@@ -5,6 +5,7 @@ import {
   requireAuthenticatedMode,
   TrellisAppApiError
 } from "./http.js"
+import { parseAgentExecutionStreamGrant, type AgentExecutionStreamGrant } from "./agent-stream.js"
 import type { JsonValue } from "./ontology.js"
 
 const OPERATION = "Agent conversations"
@@ -140,7 +141,8 @@ export interface AgentConversationHistory {
  * All agent conversation operations require an authenticated App deployment and
  * a signed-in HQ operator permitted by the API.
  *
- * Poll with {@link getAgentExecution} using the returned ID and history handle.
+ * Use the returned ID and history handle to request a {@link createAgentExecutionStreamGrant}
+ * or read the saved result with {@link getAgentExecution}.
  * On HTTP 429, `TrellisAppApiError.retryAfter` carries the API's retry hint when present.
  * Retry the same text using the same key. A different turn needs a different key.
  */
@@ -164,7 +166,7 @@ export async function submitAgentExecution(
   })
 }
 
-/** Poll once for the execution status and its saved result. Server-only. */
+/** Read the execution status and saved result. Server-only. */
 export async function getAgentExecution(
   conversationId: string,
   executionId: string,
@@ -172,6 +174,28 @@ export async function getAgentExecution(
 ): Promise<AgentExecution> {
   requireAuthenticatedMode(OPERATION)
   return request<AgentExecution>(`${executionPath(conversationId, executionId)}${historyQuery(historyId)}`)
+}
+
+/**
+ * Request browser permission to stream one execution. Server-only.
+ * Return this grant from an authenticated, non-cacheable app route so the
+ * browser can open it using `openAgentExecutionStream` from `/client`.
+ * Request a new grant for each reconnect.
+ */
+export async function createAgentExecutionStreamGrant(
+  conversationId: string,
+  executionId: string,
+  { historyId, signal }: AgentHistorySelection & { signal?: AbortSignal }
+): Promise<AgentExecutionStreamGrant> {
+  requireAuthenticatedMode(OPERATION)
+  const data = await request<unknown>(`${executionPath(conversationId, executionId)}/stream-grant${historyQuery(historyId)}`, {
+    method: "POST", signal, redirect: "error"
+  })
+  try {
+    return parseAgentExecutionStreamGrant(data)
+  } catch {
+    throw new TrellisAppApiError("Trellis App API returned an invalid agent stream grant", 502, { error: "invalid_stream_grant" })
+  }
 }
 
 /** Read one page of accepted events, agent output, and pending input summaries. Server-only. */
@@ -206,7 +230,7 @@ export async function listAgentInputRequests(
  * under the same grant returns the recorded result. If a grant change causes
  * HTTP 409 `conversation_grant_changed`, use {@link listAgentInputRequests}
  * with the original execution and history IDs to check whether the response
- * was recorded. Poll any `continuation_execution_id` with the same history handle.
+ * was recorded. Follow any `continuation_execution_id` with the same history handle.
  */
 export async function respondToAgentInputRequest(
   conversationId: string,

@@ -73,20 +73,40 @@
 
 .trellis-agent-chat-header { border-block-end: 1px solid var(--border, #dfe6e1); }
 
-.trellis-agent-chat-content {
+.trellis-agent-chat-scroller {
+  position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;
-  align-items: stretch;
-  gap: 0.9rem;
-  overflow: auto;
   min-block-size: 0;
+}
+
+.trellis-agent-chat-content {
+  flex: 1;
+  min-block-size: 0;
+  overflow: auto;
+  overflow-anchor: none;
   padding: 1rem;
 }
 
-.trellis-agent-chat-content > button { align-self: center; }
-.trellis-agent-transcript { display: grid; gap: 1rem; }
-.trellis-agent-turn { display: grid; gap: 0.8rem; }
+.trellis-agent-chat-content:focus-visible {
+  outline: 2px solid var(--ring, #3d7557);
+  outline-offset: -2px;
+}
+
+.trellis-agent-load-earlier { text-align: center; }
+.trellis-agent-transcript { display: flex; flex-direction: column; gap: 1.1rem; }
+.trellis-agent-turn { display: grid; gap: 0.85rem; }
+
+.trellis-agent-scroll-to-latest {
+  position: absolute;
+  inset-block-end: 0.6rem;
+  inset-inline-start: 50%;
+  translate: -50%;
+  white-space: nowrap;
+}
+
+.trellis-agent-scroll-to-latest[data-active="false"] { visibility: hidden; }
 
 .trellis-agent-empty,
 .trellis-agent-turn-status,
@@ -100,25 +120,34 @@
 .trellis-agent-message {
   box-sizing: border-box;
   min-inline-size: 0;
-  inline-size: fit-content;
-  max-inline-size: min(100%, 65ch);
-  padding: 0.68rem 0.8rem;
-  border: 1px solid var(--border, #dfe6e1);
-  border-radius: 0.6rem;
+  inline-size: min(100%, 65ch);
   overflow-wrap: anywhere;
   font-size: 0.9rem;
   line-height: 1.6;
 }
 
-.trellis-agent-message > span {
+.trellis-agent-message--user {
+  justify-self: end;
+  inline-size: fit-content;
+  max-inline-size: min(92%, 65ch);
+}
+
+.trellis-agent-user-bubble {
+  padding: 0.6rem 0.8rem;
+  border-radius: var(--radius, 0.75rem);
+  background: var(--muted, #edf3ed);
+}
+
+.trellis-agent-message-role {
   display: block;
+  margin-block-end: 0.22rem;
   color: var(--muted-foreground, #53635a);
   font-size: 0.75rem;
   font-weight: 650;
 }
 
-.trellis-agent-message > p { margin: 0.15rem 0 0; white-space: pre-wrap; }
-.trellis-agent-message--user { justify-self: end; background: var(--muted, #edf3ed); }
+.trellis-agent-message--user .trellis-agent-message-role { text-align: end; }
+.trellis-agent-message-body > p { margin: 0; white-space: pre-wrap; }
 .trellis-agent-message .trellis-agent-turn-status { padding: 0; }
 
 .trellis-agent-composer {
@@ -143,6 +172,23 @@
   font: inherit;
 }
 
+.trellis-agent-prompt {
+  display: grid;
+  padding: 0.2rem;
+  border: 1px solid var(--input, var(--border, #dfe6e1));
+  border-radius: var(--radius, 0.75rem);
+  background: var(--background, #fff);
+}
+
+.trellis-agent-prompt:focus-within { border-color: var(--ring, #3d7557); }
+
+.trellis-agent-composer .trellis-agent-prompt textarea {
+  border: 0;
+  background: transparent;
+}
+
+.trellis-agent-composer .trellis-agent-prompt textarea:focus-visible { outline: none; }
+
 .trellis-agent-composer-actions,
 .trellis-agent-input-actions,
 .trellis-agent-suggestions {
@@ -155,8 +201,9 @@
 .trellis-agent-composer-actions,
 .trellis-agent-input-actions { justify-content: flex-end; }
 
-.trellis-agent-button,
-.trellis-agent-input-actions button {
+.trellis-agent-composer-actions { padding: 0 0.25rem 0.25rem; }
+
+.trellis-agent-button {
   padding: 0.4rem 0.7rem;
   border: 1px solid var(--border, #dfe6e1);
   border-radius: 0.45rem;
@@ -170,14 +217,14 @@
 }
 
 .trellis-agent-button--primary,
-.trellis-agent-input-actions button:last-child {
+.trellis-agent-button[data-variant="default"] {
   border-color: transparent;
   background: var(--primary, #21503a);
   color: var(--primary-foreground, #fff);
 }
 
-.trellis-agent-button:disabled,
-.trellis-agent-input-actions button:disabled { opacity: 0.55; cursor: default; }
+.trellis-agent-button[data-variant="ghost"] { border-color: transparent; background: transparent; }
+.trellis-agent-button:disabled { opacity: 0.55; cursor: default; }
 
 .trellis-agent-button:focus-visible,
 :is(.trellis-agent-composer, .trellis-agent-input-card) :is(input, textarea, button, summary):focus-visible {
@@ -187,7 +234,6 @@
 
 .trellis-agent-error,
 .trellis-agent-input-error { margin: 0; color: var(--destructive, #a12224); font-size: 0.85rem; }
-.trellis-agent-composer-actions > .trellis-agent-error { margin-inline-end: auto; }
 .trellis-agent-chat-error,
 .trellis-agent-closed { margin: 0; padding: 0.7rem 1rem; }
 
@@ -200,8 +246,10 @@
 }
 
 .trellis-agent-input-title { margin: 0; font-size: 0.95rem; font-weight: 650; }
+.trellis-agent-input-content,
 .trellis-agent-input-form,
 .trellis-agent-input-question { display: grid; gap: 0.55rem; }
+.trellis-agent-input-content { gap: 0.7rem; }
 .trellis-agent-input-question { padding: 0; margin: 0; min-inline-size: 0; border: 0; font-size: 0.9rem; }
 .trellis-agent-input-question legend { padding: 0; margin-block-end: 0.35rem; }
 .trellis-agent-input-choice { display: flex; align-items: baseline; gap: 0.5rem; }

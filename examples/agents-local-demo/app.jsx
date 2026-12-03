@@ -1,9 +1,11 @@
 import { createRoot } from "react-dom/client"
 import { AgentChat } from "@collegevine/trellis-app-sdk/agent-ui"
+import { followAgentExecution, keepStreamingOutput } from "../shared/agent-execution-stream.mjs"
 
-const localKey = "trellis-admin-demo-conversations-v1"
+const localKey = "trellis-admin-demo-conversations-v2"
 const pageSize = 15
 const workflows = [
+  { prompt: "Run the admin MCP connector check", description: "Check the synthetic reads from all six admin MCP connectors." },
   { prompt: "Show the seeded record", description: "Read a synthetic record through protected MCP." },
   { prompt: "Ask me which campus to use", description: "Answer a question and resume the turn." },
   { prompt: "Compare enrollment conversion across campuses", description: "Compare the synthetic campus figures or stop the turn while it runs." }
@@ -40,7 +42,8 @@ function openView(record) {
       entries: [],
       requests: [],
       retry: null,
-      focusExecutionId: "",
+      streams: new Map(),
+      resolvedInputs: new Set(),
       nextBefore: "",
       paged: false,
       busy: false,
@@ -61,6 +64,7 @@ function newConversation() {
 }
 
 function selectConversation(record) {
+  if (storage.selected !== record.id) stopStreams(currentView())
   storage.selected = record.id
   persist()
   sidebarOpen = false
@@ -81,7 +85,7 @@ class DemoApiError extends Error {
   }
 }
 
-async function api(path, { query: params, body } = {}) {
+async function api(path, { query: params, body, signal } = {}) {
   const query = new URLSearchParams()
   for (const [key, value] of Object.entries(params || {})) {
     if (value !== undefined && value !== "") query.set(key, value)
@@ -93,6 +97,7 @@ async function api(path, { query: params, body } = {}) {
     method: body ? "POST" : "GET",
     headers,
     body: body ? JSON.stringify(body) : undefined,
+    signal,
     cache: "no-store"
   })
   if (response.status === 204) return undefined
@@ -124,8 +129,11 @@ function activeEntry(view) {
 }
 
 function mergePage(view, page) {
-  const newIds = new Set(page.entries.map(({ id }) => id))
-  view.entries = [...page.entries, ...view.entries.filter(({ id }) => !newIds.has(id))]
+  if (view.record.historyId && view.record.historyId !== page.history_id) stopStreams(view)
+  const current = new Map(view.entries.map(entry => [entry.id, entry]))
+  const entries = page.entries.map(entry => keepStreamingOutput(entry, current.get(entry.id)))
+  const newIds = new Set(entries.map(({ id }) => id))
+  view.entries = [...entries, ...view.entries.filter(({ id }) => !newIds.has(id))]
   if (!view.paged) view.nextBefore = page.next_before ?? ""
   view.record.historyId = page.history_id
   view.record.closed = Boolean(page.closed_at)
@@ -147,6 +155,53 @@ async function loadRequests(view, summaries) {
   return batches.flat()
 }
 
+function stopStreams(view) {
+  if (!view) return
+  for (const controller of view.streams.values()) controller.abort()
+  view.streams.clear()
+}
+
+function followTurn(view, executionId) {
+  if (currentView() !== view || view.record.closed || view.streams.has(executionId)) return
+  const historyId = view.record.historyId
+  const controller = new AbortController()
+  const { signal } = controller
+  const query = scoped(view, { executionId })
+  const isCurrent = () => !signal.aborted && view.record.historyId === historyId && !view.record.closed
+  function updateOutput(output) {
+    if (!isCurrent()) return
+    view.entries = view.entries.map(entry => entry.id === executionId ? {
+      ...entry, output: { ...entry.output, ...output }
+    } : entry)
+    render()
+  }
+  view.streams.set(executionId, controller)
+  void followAgentExecution({
+    query,
+    signal,
+    onPreview: text => updateOutput({ status: "running", text }),
+    onInput: async () => {
+      const details = await api("input", { query, signal })
+      if (!isCurrent()) return
+      view.requests = [...view.requests.filter(item => item.executionId !== executionId),
+        ...details.filter(request => request.status === "pending" && !view.resolvedInputs.has(request.id))
+          .map(request => ({ executionId, request }))]
+      render()
+    },
+    readExecution: () => api("execution", { query, signal }),
+    onExecution: execution => updateOutput({
+      status: execution.status, text: execution.result?.text, reason: execution.reason, ended_at: execution.ended_at
+    })
+  }).catch(error => {
+    if (isCurrent()) {
+      view.refreshError = errorText(error)
+      render()
+    }
+  }).finally(() => {
+    if (view.streams.get(executionId) === controller) view.streams.delete(executionId)
+  })
+}
+
 async function refresh(view) {
   const version = view.version
   if (view.refreshing === version) return
@@ -154,22 +209,13 @@ async function refresh(view) {
   try {
     const page = await api("history", { query: scoped(view, { limit: pageSize }) })
     if (view.version !== version) return
-    const executionId = view.focusExecutionId || activeEntry(view)?.id || page.entries.find(isActive)?.id
     mergePage(view, page)
-    const [execution, requests] = await Promise.all([
-      executionId && !view.record.closed
-        ? api("execution", { query: scoped(view, { executionId }) })
-        : undefined,
-      view.record.closed ? [] : loadRequests(view, page.pending_input_requests)
-    ])
+    const previousRequests = view.requests
+    const requests = view.record.closed ? [] : await loadRequests(view, page.pending_input_requests ?? [])
     if (view.version !== version) return
-    if (execution) {
-      view.entries = view.entries.map((entry) => entry.id === execution.id ? {
-        ...entry, output: { ...entry.output, ...execution, text: execution.result?.text ?? entry.output.text }
-      } : entry)
-      view.focusExecutionId = isActive({ output: execution }) ? execution.id : ""
+    if (view.requests === previousRequests) {
+      view.requests = requests.filter(({ request }) => !view.resolvedInputs.has(request.id))
     }
-    view.requests = requests
     view.refreshError = ""
   } catch (error) {
     if (view.version !== version) return
@@ -178,6 +224,10 @@ async function refresh(view) {
     if (view.refreshing === version) {
       view.refreshing = null
       view.historyLoaded = true
+    }
+    if (view.version === version) {
+      if (view.record.closed) stopStreams(view)
+      else view.entries.filter(isActive).forEach(entry => followTurn(view, entry.id))
     }
     render()
   }
@@ -227,13 +277,13 @@ async function submit(view, text) {
       idempotencyKey: view.retry.key
     } })
     if (view.record.historyId && view.record.historyId !== receipt.history_id) {
+      stopStreams(view)
       view.entries = []
       view.requests = []
       view.nextBefore = ""
       view.paged = false
     }
     view.record.historyId = receipt.history_id
-    view.focusExecutionId = receipt.id
     view.entries = [
       queuedEntry(receipt.id, receipt.accepted_at, text),
       ...view.entries.filter(({ id }) => id !== receipt.id)
@@ -242,20 +292,22 @@ async function submit(view, text) {
     view.retry = null
     persist()
     render()
-    await refresh(view)
+    followTurn(view, receipt.id)
   })
 }
 
 function respond(view, executionId, requestId, response) {
   return perform(view, async () => {
     const resolved = await api("respond", { body: scoped(view, { executionId, requestId, response }) })
+    view.resolvedInputs.add(requestId)
     view.requests = view.requests.filter(({ request }) => request.id !== requestId)
     const continuation = resolved.continuation_execution_id
     if (continuation && !view.entries.some(({ id }) => id === continuation)) {
-      view.focusExecutionId = continuation
-      view.entries = [queuedEntry(continuation, new Date().toISOString(), "", "user-input-response"), ...view.entries]
+      const entry = queuedEntry(continuation, new Date().toISOString(), "", "user-input-response")
+      entry.event.input_request = { id: requestId, kind: resolved.kind, status: "resolved", outcome: response.outcome }
+      view.entries = [entry, ...view.entries]
+      followTurn(view, continuation)
     }
-    await refresh(view)
   })
 }
 
@@ -272,7 +324,7 @@ function loadEarlier(view) {
 function cancel(view, executionId) {
   return perform(view, async () => {
     await api("cancel", { body: scoped(view, { executionId }) })
-    await refresh(view)
+    followTurn(view, executionId)
   })
 }
 
@@ -280,7 +332,7 @@ function close(view) {
   return perform(view, async () => {
     await api("close", { body: scoped(view) })
     view.record.closed = true
-    view.focusExecutionId = ""
+    stopStreams(view)
     view.requests = []
     persist()
     await refresh(view)
@@ -320,7 +372,7 @@ function ConversationPane({ view, selected }) {
         emptyState={!view.historyLoaded ? "Loading conversation…" : (
           <div className="welcome">
             <h3>Try an agent conversation</h3>
-            <p>Read a synthetic record through protected MCP, answer an agent question, or compare enrollment across campuses.</p>
+            <p>Check the admin MCP connectors, answer an agent question, or compare enrollment across campuses.</p>
           </div>
         )}
         onSend={(text) => submit(view, text)}
@@ -401,8 +453,3 @@ void api("health").then(({ ok }) => {
   ready = Boolean(ok)
   render()
 }).catch(() => {})
-
-setInterval(() => {
-  const view = currentView()
-  if (!view.busy && !view.record.closed && activeEntry(view)) void refresh(view)
-}, 1000)

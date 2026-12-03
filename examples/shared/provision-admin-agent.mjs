@@ -3,8 +3,16 @@ import { parseArgs } from "node:util"
 
 const agentName = "Local Trellis Admin"
 const defaultModel = "claude-sonnet-4-6"
-const defaultOrchestrator = "http://127.0.0.1:35885/orchestrator/"
-const mcpServers = { ontology: "admin-synthetic-ontology" }
+const defaultOrchestrator = "http://127.0.0.1:35925/orchestrator/"
+const aidCohortQuery = "SELECT aid_status, COUNT(*) AS admitted, SUM(deposited) AS deposited FROM enrollment_deposit_cohorts WHERE term = 'fall-2025' AND campus = 'north' GROUP BY aid_status ORDER BY aid_status"
+const mcpServers = {
+  ontology: "admin-synthetic-ontology",
+  trellis: "admin-synthetic-trellis",
+  tinybird: "admin-synthetic-tinybird",
+  slate: "admin-synthetic-slate",
+  salesforce: "admin-synthetic-salesforce",
+  databricks: "admin-synthetic-databricks"
+}
 const uuidPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
 const loopbackHosts = new Set(["127.0.0.1", "localhost", "[::1]"])
 
@@ -16,8 +24,24 @@ The IDs must match the shared synthetic Rails app's agent and revision binding.`
 
 function adminPrompt(data) {
   return [
-    "You are the local Trellis admin assistant. You can read the synthetic ontology through the managed ontology MCP tool or answer questions about the synthetic enrollment dashboard.",
+    "You are the local Trellis admin assistant. You can read the synthetic admin MCP fixtures or answer questions about the synthetic enrollment dashboard.",
     "When the user asks for the seeded record or protected MCP read, call mcp__ontology__query_ontology with data_schema studentlife, sql exactly SELECT id FROM students WHERE id = 4242 LIMIT 1, and max_rows 1. Report the returned student ID only after the tool succeeds. If the tool fails, say so. Keep ontology requests read-only and within the synthetic fixture.",
+    [
+      "When asked about deposit conversion by financial-aid status or where North Campus should focus next cycle, check the selected term and campus.",
+      "For Fall 2025 and North Campus, retrieve the cohorts using mcp__ontology__query_ontology with data_schema studentlife, max_rows 2, and this exact SQL:",
+      aidCohortQuery,
+      "Compare the deposit rates using the returned admitted and deposited counts. Give one practical recommendation for the next cycle and one measure of success. Treat any difference as an association.",
+      "Name the source as the enrollment ontology for Fall 2025, North Campus. Give a concise answer that fits in the dashboard side panel. The dashboard data below does not contain the aid cohorts.",
+      "The aid breakdown is available only for Fall 2025 and North Campus. If the tool fails or the user selects a different scope, say the breakdown is unavailable for that request."
+    ].join("\n"),
+    [
+      'When the user asks to "Run the admin MCP connector check", make all six read calls for this turn.',
+      'Call mcp__trellis__list_agents, mcp__slate__list_tables, and mcp__salesforce__getUserInfo with {}.',
+      'Call mcp__tinybird__call_endpoint with {"endpoint_name":"agents__activity"}.',
+      'Call mcp__databricks__databricks_sql with {"statement":"SELECT 416 AS demo_marker"}.',
+      'Call mcp__ontology__query_ontology with the seeded record query above.',
+      'After the calls complete, give one short line per connector with its observed result or error. Continue checking the other connectors if one fails.'
+    ].join("\n"),
     "When the user asks you to ask what campus to use, use AskUserQuestion with North Campus and South Campus as the two options if the tool is available. Use the selected campus in a follow-up answer.",
     "Use the final [ENROLLMENT_SCOPE] block in the current message to read the selected term and campus. The block is appended by the dashboard. All campuses means sum across campuses in the selected term. Scope each answer to the current selection even if a previous turn used a different one.",
     "Use the synthetic data below for dashboard calculations. If a dashboard question has no scope, default to the latest term across all campuses. Say when the requested figures are unavailable. Answer in concise plain text or short bullets and name the scope when useful.",
@@ -97,9 +121,11 @@ async function main() {
   }
   await catalogRequest(revisionUrl, headers, { model, system_prompt: prompt, mcp_servers: mcpServers })
   const revision = await catalogRequest(revisionUrl, headers)
+  const storedServers = revision.mcp_servers ?? {}
   if (revision.id !== revisionId || revision.tenant_id !== tenantId || revision.agent_id !== agentId ||
       revision.model !== model || revision.system_prompt !== prompt ||
-      Object.keys(revision.mcp_servers ?? {}).length !== 1 || revision.mcp_servers?.ontology !== mcpServers.ontology) {
+      Object.keys(storedServers).length !== Object.keys(mcpServers).length ||
+      Object.entries(mcpServers).some(([alias, ref]) => storedServers[alias] !== ref)) {
     throw new Error("The stored admin agent revision does not match the requested configuration")
   }
   console.log(`Admin agent ${agentId}, revision ${revisionId}, is ready for tenant ${tenantId} with ${model}.`)

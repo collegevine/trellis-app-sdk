@@ -37,6 +37,8 @@ export interface RequestOptions {
   // When set, JSON-encoded into the request body and Content-Type is set.
   body?: unknown
   idempotencyKey?: string
+  signal?: AbortSignal
+  redirect?: "error"
   // Authenticate as the deployment regardless of auth mode, for calls that
   // belong to the app rather than to the signed-in user.
   withDeploymentSecret?: boolean
@@ -104,7 +106,9 @@ function sendRequest(path: string, options: RequestOptions): Promise<Response> {
   return loggedApiFetch(joinUrl(baseUrl, path), {
     method: options.method ?? "GET",
     headers,
-    body: options.body !== undefined ? JSON.stringify(options.body) : undefined
+    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+    ...(options.signal && { signal: options.signal }),
+    ...(options.redirect && { redirect: options.redirect })
   })
 }
 

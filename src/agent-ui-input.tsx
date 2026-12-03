@@ -1,5 +1,6 @@
 import { useId, useRef, useState } from "react"
 import type { FormEvent } from "react"
+import { Button, Item, ItemActions, ItemContent, ItemTitle } from "./agent-elements.js"
 import type { AgentInputRequest, AgentInputResponse, AgentQuestion } from "./agents.js"
 
 export interface AgentInputCardProps {
@@ -74,45 +75,49 @@ function PendingInputCard({ request, onRespond, disabled }: AgentInputCardProps)
   }
 
   return (
-    <section className="trellis-agent-input-card" aria-labelledby={headingId} aria-busy={busy}>
-      <h3 id={headingId} className="trellis-agent-input-title">
-        {request.kind === "question" ? "Agent questions" : "Tool approval requested"}
-      </h3>
-      {request.kind === "question" ? (
-        <form className="trellis-agent-input-form" onSubmit={submitAnswers}>
-          {request.question.questions.map((question, index) => (
-            <QuestionField key={question.id} question={question} index={index} disabled={unavailable} />
-          ))}
-          <div className="trellis-agent-input-actions">
-            <button type="button" disabled={unavailable} onClick={() => void respond({ outcome: "dismissed" })}>
-              Dismiss questions
-            </button>
-            <button type="submit" disabled={unavailable || request.question.questions.length === 0}>
-              Submit answers
-            </button>
-          </div>
-        </form>
-      ) : (
-        <>
-          <p className="trellis-agent-input-tool"><code>{request.tool_approval.tool_name}</code></p>
-          {Object.keys(request.tool_approval.arguments).length > 0 && (
-            <details className="trellis-agent-input-arguments">
-              <summary>Tool arguments</summary>
-              <pre>{JSON.stringify(request.tool_approval.arguments, null, 2)}</pre>
-            </details>
-          )}
-          <div className="trellis-agent-input-actions">
-            <button type="button" disabled={unavailable} onClick={() => void respond({ outcome: "denied" })}>
-              Deny tool call
-            </button>
-            <button type="button" disabled={unavailable} onClick={() => void respond({ outcome: "approved" })}>
-              Approve tool call
-            </button>
-          </div>
-        </>
+    <Item className="trellis-agent-input-card" role="region" aria-labelledby={headingId} aria-busy={busy}>
+      <ItemContent className="trellis-agent-input-content">
+        <ItemTitle as="h3" id={headingId} className="trellis-agent-input-title">
+          {request.kind === "question" ? "Agent questions" : "Tool approval requested"}
+        </ItemTitle>
+        {request.kind === "question" ? (
+          <form className="trellis-agent-input-form" onSubmit={submitAnswers}>
+            {request.question.questions.map((question, index) => (
+              <QuestionField key={question.id} question={question} index={index} disabled={unavailable} />
+            ))}
+            <ItemActions className="trellis-agent-input-actions">
+              <Button variant="outline" type="button" disabled={unavailable} onClick={() => void respond({ outcome: "dismissed" })}>
+                Dismiss questions
+              </Button>
+              <Button variant="default" type="submit" disabled={unavailable || request.question.questions.length === 0}>
+                Submit answers
+              </Button>
+            </ItemActions>
+          </form>
+        ) : (
+          <>
+            <p className="trellis-agent-input-tool"><code>{request.tool_approval.tool_name}</code></p>
+            {Object.keys(request.tool_approval.arguments).length > 0 && (
+              <details className="trellis-agent-input-arguments">
+                <summary>Tool arguments</summary>
+                <pre>{JSON.stringify(request.tool_approval.arguments, null, 2)}</pre>
+              </details>
+            )}
+          </>
+        )}
+      </ItemContent>
+      {request.kind === "tool_approval" && (
+        <ItemActions className="trellis-agent-input-actions">
+          <Button variant="outline" type="button" disabled={unavailable} onClick={() => void respond({ outcome: "denied" })}>
+            Deny tool call
+          </Button>
+          <Button variant="default" type="button" disabled={unavailable} onClick={() => void respond({ outcome: "approved" })}>
+            Approve tool call
+          </Button>
+        </ItemActions>
       )}
       {error && <p className="trellis-agent-input-error" role="alert">{error}</p>}
-    </section>
+    </Item>
   )
 }
 

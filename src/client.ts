@@ -4,6 +4,9 @@ import {
   type UploadTicketRequest
 } from "./user-uploads/protocol.js"
 
+export { AgentExecutionStreamProtocolError, openAgentExecutionStream, readAgentExecutionEvents } from "./agent-stream.js"
+export type { AgentExecutionStreamEvent, AgentExecutionStreamGrant, AgentExecutionStreamOptions } from "./agent-stream.js"
+
 /** Progress of an in-flight {@link uploadFile}, in bytes. */
 export interface UploadProgress {
   loaded: number

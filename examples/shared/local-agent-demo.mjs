@@ -7,6 +7,7 @@ import { build } from "esbuild"
 import {
   cancelAgentExecution,
   closeAgentConversation,
+  createAgentExecutionStreamGrant,
   getAgentConversationHistory,
   getAgentExecution,
   listAgentInputRequests,
@@ -59,13 +60,18 @@ async function readFixture() {
       rails.username || rails.password || rails.search || rails.hash) {
     throw new Error("The demo needs the synthetic pilot school and a loopback Rails origin.")
   }
+  const streamOrigin = new URL(process.env.AGENTS_DEMO_STREAM_ORIGIN ?? "http://127.0.0.1:35925")
+  if (streamOrigin.protocol !== "http:" || !LOOPBACK_HOSTS.has(streamOrigin.hostname) ||
+      streamOrigin.pathname !== "/" || streamOrigin.username || streamOrigin.password || streamOrigin.search || streamOrigin.hash) {
+    throw new Error("AGENTS_DEMO_STREAM_ORIGIN must be a loopback HTTP origin.")
+  }
 
   const credentials = JSON.parse(await readFile(resolve(dirname(path), "fixture-credentials.json"), "utf8"))
   if (!/^tau_[\w-]+$/.test(credentials.operator_bearer ?? "") ||
       !/^tas_[\w-]+$/.test(credentials.deployment_secret ?? "")) {
     throw new Error("The local fixture needs operator and deployment credentials.")
   }
-  return { rails, operatorBearer: credentials.operator_bearer, deploymentSecret: credentials.deployment_secret }
+  return { rails, streamOrigin: streamOrigin.origin, operatorBearer: credentials.operator_bearer, deploymentSecret: credentials.deployment_secret }
 }
 
 function field(input, name) {
@@ -161,7 +167,7 @@ export async function serveLocalAgentDemo({
   const origin = `http://127.0.0.1:${port}`
   const allowedHosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`])
   const allowedOrigins = new Set([...allowedHosts].map(host => `http://${host}`))
-  const { rails, operatorBearer, deploymentSecret } = await readFixture()
+  const { rails, streamOrigin, operatorBearer, deploymentSecret } = await readFixture()
 
   process.env.TRELLIS_APP_API_URL = new URL("/trellis/apps/api/v1/", rails).href
   process.env.TRELLIS_APP_API_SECRET = deploymentSecret
@@ -180,6 +186,15 @@ export async function serveLocalAgentDemo({
     ["GET /api/execution", input => getAgentExecution(
       field(input, "conversationId"), field(input, "executionId"), selection(input)
     )],
+    ["POST /api/stream-grant", async input => {
+      const grant = await createAgentExecutionStreamGrant(
+        field(input, "conversationId"), field(input, "executionId"), selection(input)
+      )
+      if (new URL(grant.url).origin !== streamOrigin) {
+        throw new DemoError(502, "unexpected_stream_origin", "The agent stream did not use the configured local Orchestrator origin.")
+      }
+      return grant
+    }],
     ["GET /api/history", async input => {
       const history = await getAgentConversationHistory(field(input, "conversationId"), {
         historyId: input.historyId,
@@ -233,7 +248,7 @@ export async function serveLocalAgentDemo({
     res.setHeader("Cache-Control", "no-store")
     res.setHeader("X-Content-Type-Options", "nosniff")
     res.setHeader("Content-Security-Policy",
-      "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+      `default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' ${streamOrigin}; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`)
 
     try {
       if (!allowedHosts.has(req.headers.host) ||
@@ -256,7 +271,6 @@ export async function serveLocalAgentDemo({
         res.end(content)
         return
       }
-
       const call = api.get(`${req.method} ${url.pathname}`)
       if (!call) throw new DemoError(404, "not_found", "This page or route does not exist.")
       const input = req.method === "POST" ? await readBody(req) : Object.fromEntries(url.searchParams)
@@ -270,7 +284,8 @@ export async function serveLocalAgentDemo({
       }
       json(res, 200, result)
     } catch (error) {
-      writeError(res, error)
+      if (res.headersSent) res.destroy()
+      else if (!res.destroyed) writeError(res, error)
     }
   })
 

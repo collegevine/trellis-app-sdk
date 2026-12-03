@@ -28,7 +28,10 @@ describe("AgentTranscript restored history", () => {
   it.each(decisions)("renders a %s with the recorded %s outcome before the agent reply", (kind, outcome, label) => {
     const entry = restoredDecision(kind, outcome)
     const markup = renderToStaticMarkup(createElement(AgentTranscript, { entries: [entry] }))
-    expect(markup).toContain(`class="trellis-agent-message trellis-agent-message--user"><span>You</span><p>${label}</p>`)
+    const userMessage = markup.slice(0, markup.indexOf('data-align="start"'))
+    expect(userMessage).toContain('data-slot="message" data-align="end"')
+    expect(userMessage).toContain('data-slot="bubble-content"')
+    expect(userMessage).toContain(`<p>${label}</p>`)
     expect(markup.indexOf(label)).toBeLessThan(markup.indexOf("I can continue now."))
   })
 

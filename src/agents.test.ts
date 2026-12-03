@@ -5,6 +5,7 @@ import {
   getAgentConversationHistory,
   getAgentExecution,
   listAgentInputRequests,
+  createAgentExecutionStreamGrant,
   respondToAgentInputRequest,
   submitAgentExecution,
   TrellisAppApiError
@@ -157,6 +158,44 @@ describe("agent executions", () => {
   })
 })
 
+describe("agent execution stream grants", () => {
+  const grant = {
+    url: `https://orchestrator.example.com/api/v2/browser/executions/${EXECUTION_ID}/stream`,
+    token: "browser-stream.token",
+    expires_at: "2026-12-02T20:00:30Z"
+  }
+
+  it("uses the existing user and deployment credentials to create a scoped grant", async () => {
+    const { signal } = new AbortController()
+    fetchMock.mockResolvedValue(jsonResponse(200, { data: { ...grant, internal: "ignored" } }))
+
+    await expect(withSession(() => createAgentExecutionStreamGrant(CONVERSATION_ID, EXECUTION_ID, { ...SESSION, signal })))
+      .resolves.toEqual(grant)
+
+    expectRequest(`${EXECUTION_PATH}/stream-grant${HISTORY_QUERY}`, "POST")
+    expect(fetchMock.mock.calls[0]![1]).toMatchObject({ redirect: "error", signal })
+  })
+
+  it("preserves denied access and retry hints", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(429, { error: "stream_capacity" }, { "Retry-After": "5" }))
+
+    await expect(withSession(() => createAgentExecutionStreamGrant(CONVERSATION_ID, EXECUTION_ID, SESSION)))
+      .rejects.toMatchObject({ status: 429, body: { error: "stream_capacity" }, retryAfter: "5" })
+  })
+
+  it.each([
+    { token: "bad\r\nheader" },
+    { url: "http://orchestrator.example.com/stream" },
+    { url: "https://orchestrator.example.com/stream?token=leak" },
+    { expires_at: "bad date" }
+  ])("rejects invalid grants from the API", async invalid => {
+    fetchMock.mockResolvedValue(jsonResponse(200, { data: { ...grant, ...invalid } }))
+
+    await expect(withSession(() => createAgentExecutionStreamGrant(CONVERSATION_ID, EXECUTION_ID, SESSION)))
+      .rejects.toMatchObject({ status: 502, body: { error: "invalid_stream_grant" } })
+  })
+})
+
 describe("agent input and lifecycle controls", () => {
   const question = {
     id: INPUT_ID,
@@ -251,6 +290,7 @@ describe("agent access", () => {
     const calls = [
       submitAgentExecution(CONVERSATION_ID, EXECUTION_INPUT),
       getAgentExecution(CONVERSATION_ID, EXECUTION_ID, SESSION),
+      createAgentExecutionStreamGrant(CONVERSATION_ID, EXECUTION_ID, SESSION),
       getAgentConversationHistory(CONVERSATION_ID),
       listAgentInputRequests(CONVERSATION_ID, EXECUTION_ID, SESSION),
       respondToAgentInputRequest(CONVERSATION_ID, EXECUTION_ID, INPUT_ID, { outcome: "approved" }, SESSION),

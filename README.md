@@ -486,8 +486,6 @@ deployment secret.
 ```ts
 import {
   getAgentConversationHistory,
-  getAgentExecution,
-  listAgentInputRequests,
   submitAgentExecution
 } from "@collegevine/trellis-app-sdk"
 
@@ -497,8 +495,6 @@ const receipt = await submitAgentExecution(conversationId, {
 })
 
 const selection = { historyId: receipt.history_id }
-const execution = await getAgentExecution(conversationId, receipt.id, selection)
-const requests = await listAgentInputRequests(conversationId, receipt.id, selection)
 const history = await getAgentConversationHistory(conversationId, { ...selection, limit: 20 })
 ```
 
@@ -506,6 +502,50 @@ Keep the conversation ID for the chat and use a new idempotency key of 1–128
 visible ASCII characters for each turn. Retry the same text with the same key.
 If the API returns `429`,
 `TrellisAppApiError.retryAfter` carries its `Retry-After` header when present.
+
+The browser can stream directly from Orchestrator while the app's existing
+session controls access. Expose a same-origin, authenticated POST that takes
+the execution and history handles. Return the grant JSON with `Cache-Control:
+no-store`. The grant expires quickly and authorizes a read of one execution.
+
+```ts
+import { createAgentExecutionStreamGrant } from "@collegevine/trellis-app-sdk"
+
+// Inside an authenticated app route for conversationId, executionId, and historyId.
+const grant = await createAgentExecutionStreamGrant(conversationId, executionId, {
+  historyId,
+  signal: request.signal
+})
+
+return Response.json(grant, { headers: { "Cache-Control": "no-store" } })
+```
+
+In the browser, keep the grant in memory. `openAgentExecutionStream` sends
+its token in the `Authorization` header. Allow the configured Orchestrator
+origin in the app's `connect-src` Content Security Policy, if the app sets one.
+
+```ts
+import { openAgentExecutionStream, readAgentExecutionEvents } from "@collegevine/trellis-app-sdk/client"
+
+const response = await openAgentExecutionStream(grant, { lastEventId, signal })
+if (response.status === 200 && response.body) {
+  for await (const event of readAgentExecutionEvents(response.body)) {
+    // Append output or reconcile the terminal result or input.
+    handleEvent(event)
+  }
+}
+```
+
+Append `output` preview text as it arrives. After a disconnect, request a
+fresh grant and resume from the last processed event ID in `lastEventId`.
+If Orchestrator rejects an expired grant with HTTP `401`, request a fresh
+grant once. If the app's grant route returns `401` or `403`, stop and restore
+the user's app session or access. Fetch the current input state
+with `listAgentInputRequests` when a `user_input_request` event arrives.
+Fetch the saved result with `getAgentExecution` on a terminal event or HTTP
+`204`. If the preview replay expires, the API sends HTTP `410` or a
+`replay_expired` event. Use the saved result and current input state, and
+reopen the stream without the expired cursor if the turn is still active.
 
 `getAgentExecution` reads the status once. The saved reply is available in
 `result.text` when the API returns it. The history page contains accepted
@@ -520,7 +560,7 @@ tool request. For `answered`, send an `answers` object with one string value
 per question ID. An identical retry under the same authorization grant
 returns the recorded response. If Rails returns `409` with
 `conversation_grant_changed`, read the original request with
-`listAgentInputRequests` to check whether the response was recorded. Poll any
+`listAgentInputRequests` to check whether the response was recorded. Stream any
 returned `continuation_execution_id` with the same history selection.
 `cancelAgentExecution(conversationId, executionId, selection)`
 cancels a turn. `closeAgentConversation(conversationId, selection)` closes the
@@ -534,12 +574,13 @@ same SDK in a dashboard with a contextual agent side panel.
 
 ### Agent UI Kit
 
-Import the React kit from `@collegevine/trellis-app-sdk/agent-ui`. It includes
-`AgentCard` for an agent entry point and `AgentChat` for a panel or full-page
-chat. Compose your own layout with `AgentTranscript`, `AgentComposer`, and
-`AgentInputCard`. The default styles use the app's shadcn theme variables where
-available. Import the stylesheet for those defaults or style the components
-in your app.
+Import the React 19 kit from `@collegevine/trellis-app-sdk/agent-ui`. It
+uses [shadcn AI Elements](https://ui.shadcn.com/docs/ai-elements) for the
+transcript, composer, and tool approvals. `AgentCard` provides an agent entry
+point and `AgentChat` works in a panel or full-page chat. Compose your own
+layout with `AgentTranscript`, `AgentComposer`, and `AgentInputCard`.
+Import the stylesheet for scoped defaults that pick up the app's shadcn theme
+variables. The stylesheet works in apps that use plain CSS as well as Tailwind.
 
 ```tsx
 import { AgentChat } from "@collegevine/trellis-app-sdk/agent-ui"
@@ -562,12 +603,12 @@ import "@collegevine/trellis-app-sdk/agent-ui.css"
 Pass `entries` in chronological order. SDK history pages arrive newest first,
 so reverse each page before prepending it to the transcript. Load the typed
 details for pending requests and pass them as `{ executionId, request }`.
-After responding, refresh that request and poll any continuation with the
-same `history_id`. Use a React `key` based on the conversation when one panel
-switches between chats to reset the draft and local form state.
+After responding, refresh that request and open a stream for any continuation
+with the same `history_id`. Use a React `key` based on the conversation when
+one panel switches between chats to reset the draft and local form state.
 
-The app owns its same-origin endpoints, conversation IDs, idempotency keys,
-history, and polling. Call the server SDK from those endpoints. Resolve a UI
+The app owns its endpoints, conversation IDs, idempotency keys, history,
+and stream connections. Call the server SDK from those endpoints. Resolve a UI
 callback after updating the relevant app state, and reject it to show a retry
 message. `renderEvent` can add app-owned context to each user message, and
 `renderReply` can render saved agent replies as Markdown or rich text.
