@@ -22,31 +22,30 @@ npm install github:collegevine/trellis-app-sdk
 
 ## Run both agent demos locally
 
-Install the SDK checkout's dependencies with `npm ci` using Node 24. From
-the CollegeVine monorepo checkout, use the launcher to start or resume the
-synthetic stack and both demos.
+From the CollegeVine monorepo checkout, start or resume the
+[local main stack](https://github.com/collegevine/app/tree/codex/apps-invoking-agents/scripts/apps-invoking-agents).
 
 ```sh
 ./scripts/apps-invoking-agents/run-local.sh up --sdk /absolute/path/to/trellis-app-sdk
 ```
 
-Open [Agents](http://127.0.0.1:4173) or
-[Enrollment Admin](http://127.0.0.1:4174). Each demo streams replies from the
-local Orchestrator and keeps its own conversations. Try comparing campus
-enrollment or letting the agent ask you which campus to use. Repeat `up` to
-resume the stack. Run the same script with `status` or `down` to inspect or
-stop it. The default state directory is `$HOME/.cache/apps-invoking-agents`.
-Pass `--state-dir /absolute/path` to select a different directory.
-
-Run the SDK launcher from the SDK checkout when an existing stack is
-running and the demo ports are free.
+In another terminal, install dependencies and start the demos from the
+SDK checkout with Node.js 24 or newer.
 
 ```sh
+npm ci
 npm run demo:local -- "$HOME/.cache/apps-invoking-agents"
 ```
 
+Open [Agents](http://127.0.0.1:4173) or
+[Enrollment Admin](http://127.0.0.1:4174). Each demo streams replies from the
+local Orchestrator and keeps its own conversations. Try comparing campus
+enrollment or asking the agent to ask which campus to use. If you started
+the stack with `--state-dir`, use that same directory here.
+
 The launcher builds the SDK once and runs both servers until you press
-Ctrl-C or a server exits. The state directory contains
+Ctrl-C or a server exits. Stop the main stack with `run-local.sh down` from
+the monorepo afterward. The state directory contains
 `agents/fixture-public.json` and `enrollment/fixture-public.json`, each
 with a matching `fixture-credentials.json` beside it. Each manifest's
 `browser_origin` must match its Rails fixture's canonical origin. Both
