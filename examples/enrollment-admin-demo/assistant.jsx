@@ -110,12 +110,20 @@ function renderReply(text) {
 function EnrollmentAssistant() {
   const [context, setContext] = useState(readContext)
   const [chat, setChat] = useState(readChat)
+  const [mcpEnabled, setMcpEnabled] = useState(false)
 
   useEffect(() => {
+    const controller = new AbortController()
     const update = ({ detail }) => setContext(detail)
     document.addEventListener("enrollment:context", update)
     setContext(readContext())
-    return () => document.removeEventListener("enrollment:context", update)
+    void callApi(controller.signal, "health").then(({ mcp_enabled }) => {
+      if (!controller.signal.aborted) setMcpEnabled(mcp_enabled !== false)
+    }).catch(() => {})
+    return () => {
+      controller.abort()
+      document.removeEventListener("enrollment:context", update)
+    }
   }, [])
 
   function beginNewChat() {
@@ -133,13 +141,13 @@ function EnrollmentAssistant() {
         </div>
         <button type="button" className="trellis-agent-button" onClick={beginNewChat}>New chat</button>
       </div>
-      <EnrollmentConversation key={chat.id} chat={chat} context={context} />
+      <EnrollmentConversation key={chat.id} chat={chat} context={context} mcpEnabled={mcpEnabled} />
       <p className="ea-demo-note">Synthetic data · Live model</p>
     </>
   )
 }
 
-function EnrollmentConversation({ chat, context }) {
+function EnrollmentConversation({ chat, context, mcpEnabled }) {
   const [state, setState] = useState(() => ({
     historyId: chat.historyId,
     entries: [],
@@ -353,7 +361,7 @@ function EnrollmentConversation({ chat, context }) {
       renderReply={renderReply}
       emptyState={state.busy && state.historyId ? "Loading conversation…" : "Ask about application trends, funnel drop-off, or campus performance."}
       inputRequests={state.requests}
-      suggestions={context.termId === "fall-2025" && context.campusId === "north"
+      suggestions={mcpEnabled && context.termId === "fall-2025" && context.campusId === "north"
         ? [aidAnalysisSuggestion, ...suggestions]
         : suggestions}
       sendDisabled={state.busy}

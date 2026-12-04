@@ -47,6 +47,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
+    "demo:local": "node examples/run-local-demos.mjs",
     "demo:agents": "npm run build && node examples/agents-local-demo/server.mjs",
     "demo:enrollment": "npm run build && node examples/enrollment-admin-demo/server.mjs",
     "prepare": "npm run build",

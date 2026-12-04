@@ -5,8 +5,8 @@ import { followAgentExecution, keepStreamingOutput } from "../shared/agent-execu
 const localKey = "trellis-admin-demo-conversations-v2"
 const pageSize = 15
 const workflows = [
-  { prompt: "Run the admin MCP connector check", description: "Check the synthetic reads from all six admin MCP connectors." },
-  { prompt: "Show the seeded record", description: "Read a synthetic record through protected MCP." },
+  { prompt: "Run the admin MCP connector check", description: "Check the synthetic reads from all six admin MCP connectors.", requiresMcp: true },
+  { prompt: "Show the seeded record", description: "Read a synthetic record through protected MCP.", requiresMcp: true },
   { prompt: "Ask me which campus to use", description: "Answer a question and resume the turn." },
   { prompt: "Compare enrollment conversion across campuses", description: "Compare the synthetic campus figures or stop the turn while it runs." }
 ]
@@ -16,6 +16,7 @@ const storage = readStorage()
 const root = createRoot(document.getElementById("app"))
 let sidebarOpen = false
 let ready = false
+let mcpEnabled = false
 
 function readStorage() {
   try {
@@ -343,11 +344,12 @@ function ConversationPane({ view, selected }) {
   const { record } = view
   const sendDisabled = view.busy || !view.historyLoaded
   const shortcuts = view.entries.length > 0 && !record.closed
+  const availableWorkflows = workflows.filter(({ requiresMcp }) => mcpEnabled || !requiresMcp)
   return (
     <div className="conversation-pane" hidden={!selected}>
       {shortcuts && (
         <div className="quick-actions" aria-label="Try a workflow">
-          {workflows.map(({ prompt, description }) => (
+          {availableWorkflows.map(({ prompt, description }) => (
             <button
               className="trellis-agent-button"
               key={prompt}
@@ -368,11 +370,13 @@ function ConversationPane({ view, selected }) {
         closed={record.closed}
         error={view.error || view.refreshError}
         sendDisabled={sendDisabled}
-        suggestions={workflows.map(({ prompt }) => prompt)}
+        suggestions={availableWorkflows.map(({ prompt }) => prompt)}
         emptyState={!view.historyLoaded ? "Loading conversation…" : (
           <div className="welcome">
             <h3>Try an agent conversation</h3>
-            <p>Check the admin MCP connectors, answer an agent question, or compare enrollment across campuses.</p>
+            <p>{mcpEnabled
+              ? "Check the admin MCP connectors, answer an agent question, or compare enrollment across campuses."
+              : "Answer an agent question or compare enrollment across campuses."}</p>
           </div>
         )}
         onSend={(text) => submit(view, text)}
@@ -449,7 +453,8 @@ const selected = storage.conversations.find(({ id }) => id === storage.selected)
 if (selected) selectConversation(selected)
 else newConversation()
 
-void api("health").then(({ ok }) => {
+void api("health").then(({ ok, mcp_enabled }) => {
   ready = Boolean(ok)
+  mcpEnabled = mcp_enabled !== false
   render()
 }).catch(() => {})

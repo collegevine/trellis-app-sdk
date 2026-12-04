@@ -17,14 +17,14 @@ const uuidPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
 const loopbackHosts = new Set(["127.0.0.1", "localhost", "[::1]"])
 
 const usage = `Usage: node examples/shared/provision-admin-agent.mjs \
---tenant-id TENANT --agent-id UUID --revision-id UUID [--url URL] [--model MODEL]
+--tenant-id TENANT --agent-id UUID --revision-id UUID [--url URL] [--model MODEL] [--core]
 
 Set ADMIN_DEMO_ORCHESTRATOR_MANAGEMENT_TOKEN to the local catalog credential.
-The IDs must match the shared synthetic Rails app's agent and revision binding.`
+The IDs must match the shared synthetic Rails app's agent and revision binding.
+Use --core for the enrollment dataset and typed questions without MCP bindings.`
 
-function adminPrompt(data) {
+function connectorInstructions() {
   return [
-    "You are the local Trellis admin assistant. You can read the synthetic admin MCP fixtures or answer questions about the synthetic enrollment dashboard.",
     "When the user asks for the seeded record or protected MCP read, call mcp__ontology__query_ontology with data_schema studentlife, sql exactly SELECT id FROM students WHERE id = 4242 LIMIT 1, and max_rows 1. Report the returned student ID only after the tool succeeds. If the tool fails, say so. Keep ontology requests read-only and within the synthetic fixture.",
     [
       "When asked about deposit conversion by financial-aid status or where North Campus should focus next cycle, check the selected term and campus.",
@@ -41,7 +41,16 @@ function adminPrompt(data) {
       'Call mcp__databricks__databricks_sql with {"statement":"SELECT 416 AS demo_marker"}.',
       'Call mcp__ontology__query_ontology with the seeded record query above.',
       'After the calls complete, give one short line per connector with its observed result or error. Continue checking the other connectors if one fails.'
-    ].join("\n"),
+    ].join("\n")
+  ]
+}
+
+function adminPrompt(data, core) {
+  return [
+    core
+      ? "You are the local Trellis admin assistant. Answer questions about the synthetic enrollment dashboard."
+      : "You are the local Trellis admin assistant. You can read the synthetic admin MCP fixtures or answer questions about the synthetic enrollment dashboard.",
+    ...(core ? [] : connectorInstructions()),
     "When the user asks you to ask what campus to use, use AskUserQuestion with North Campus and South Campus as the two options if the tool is available. Use the selected campus in a follow-up answer.",
     "Use the final [ENROLLMENT_SCOPE] block in the current message to read the selected term and campus. The block is appended by the dashboard. All campuses means sum across campuses in the selected term. Scope each answer to the current selection even if a previous turn used a different one.",
     "Use the synthetic data below for dashboard calculations. If a dashboard question has no scope, default to the latest term across all campuses. Say when the requested figures are unavailable. Answer in concise plain text or short bullets and name the scope when useful.",
@@ -86,6 +95,7 @@ async function catalogRequest(url, headers, body) {
 async function main() {
   const { values } = parseArgs({ options: {
     help: { type: "boolean", short: "h" },
+    core: { type: "boolean", default: false },
     "tenant-id": { type: "string" },
     "agent-id": { type: "string" },
     "revision-id": { type: "string" },
@@ -108,7 +118,8 @@ async function main() {
   if (!token) throw new Error("Set ADMIN_DEMO_ORCHESTRATOR_MANAGEMENT_TOKEN")
 
   const data = JSON.parse(await readFile(new URL("../enrollment-admin-demo/enrollment-data.json", import.meta.url), "utf8"))
-  const prompt = adminPrompt(data)
+  const prompt = adminPrompt(data, values.core)
+  const servers = values.core ? {} : mcpServers
   const headers = {
     Authorization: `Bearer ${token}`,
     "Content-Type": "application/json",
@@ -119,13 +130,13 @@ async function main() {
   if (agent.id !== agentId || agent.tenant_id !== tenantId || agent.name !== agentName) {
     throw new Error("The Orchestrator returned an unexpected admin agent")
   }
-  await catalogRequest(revisionUrl, headers, { model, system_prompt: prompt, mcp_servers: mcpServers })
+  await catalogRequest(revisionUrl, headers, { model, system_prompt: prompt, mcp_servers: servers })
   const revision = await catalogRequest(revisionUrl, headers)
   const storedServers = revision.mcp_servers ?? {}
   if (revision.id !== revisionId || revision.tenant_id !== tenantId || revision.agent_id !== agentId ||
       revision.model !== model || revision.system_prompt !== prompt ||
-      Object.keys(storedServers).length !== Object.keys(mcpServers).length ||
-      Object.entries(mcpServers).some(([alias, ref]) => storedServers[alias] !== ref)) {
+      Object.keys(storedServers).length !== Object.keys(servers).length ||
+      Object.entries(servers).some(([alias, ref]) => storedServers[alias] !== ref)) {
     throw new Error("The stored admin agent revision does not match the requested configuration")
   }
   console.log(`Admin agent ${agentId}, revision ${revisionId}, is ready for tenant ${tenantId} with ${model}.`)

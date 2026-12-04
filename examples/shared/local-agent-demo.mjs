@@ -71,7 +71,10 @@ async function readFixture() {
       !/^tas_[\w-]+$/.test(credentials.deployment_secret ?? "")) {
     throw new Error("The local fixture needs operator and deployment credentials.")
   }
-  return { rails, streamOrigin: streamOrigin.origin, operatorBearer: credentials.operator_bearer, deploymentSecret: credentials.deployment_secret }
+  return {
+    rails, streamOrigin: streamOrigin.origin, mcpEnabled: fixture.mcp_enabled !== false,
+    operatorBearer: credentials.operator_bearer, deploymentSecret: credentials.deployment_secret
+  }
 }
 
 function field(input, name) {
@@ -167,7 +170,7 @@ export async function serveLocalAgentDemo({
   const origin = `http://127.0.0.1:${port}`
   const allowedHosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`])
   const allowedOrigins = new Set([...allowedHosts].map(host => `http://${host}`))
-  const { rails, streamOrigin, operatorBearer, deploymentSecret } = await readFixture()
+  const { rails, streamOrigin, mcpEnabled, operatorBearer, deploymentSecret } = await readFixture()
 
   process.env.TRELLIS_APP_API_URL = new URL("/trellis/apps/api/v1/", rails).href
   process.env.TRELLIS_APP_API_SECRET = deploymentSecret
@@ -241,7 +244,7 @@ export async function serveLocalAgentDemo({
       if (!(error instanceof TrellisAppApiError) || error.status !== 404 ||
           error.body?.error !== "conversation_not_found") throw error
     }
-    return { ok: true, mode: "synthetic" }
+    return { ok: true, mode: "synthetic", mcp_enabled: mcpEnabled }
   }
 
   const server = createServer(async (req, res) => {
