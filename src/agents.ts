@@ -79,6 +79,12 @@ export interface AgentQuestion {
   multi_select?: boolean
 }
 
+/** The recorded effect of an approved tool action, independent of the approval decision. */
+export interface AgentToolEffect {
+  id: string
+  status: "queued" | "dispatching" | "succeeded" | "failed" | "ambiguous" | "not_dispatched"
+}
+
 /** A typed input request, with its recorded response and continuation when present. */
 export type AgentInputRequest = {
   id: string
@@ -87,7 +93,7 @@ export type AgentInputRequest = {
   continuation_execution_id?: string
 } & (
   | { kind: "question"; question: { questions: AgentQuestion[] } }
-  | { kind: "tool_approval"; tool_approval: { tool_name: string; arguments: Record<string, JsonValue> } }
+  | { kind: "tool_approval"; tool_approval: { tool_name: string; arguments: Record<string, JsonValue> }; tool_effect?: AgentToolEffect }
 )
 
 /** Reduced input state attached to an event or execution output in history. */
@@ -97,6 +103,7 @@ export interface AgentInputRequestSummary {
   status: AgentInputStatus
   outcome?: AgentInputResponse["outcome"]
   continuation_execution_id?: string
+  tool_effect?: AgentToolEffect
 }
 
 /** An actionable input request in the session-wide history summary. */

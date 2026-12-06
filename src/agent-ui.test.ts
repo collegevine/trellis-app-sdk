@@ -35,6 +35,16 @@ describe("AgentTranscript restored history", () => {
     expect(markup.indexOf(label)).toBeLessThan(markup.indexOf("I can continue now."))
   })
 
+  it("shows ambiguous tool execution separately from the restored approval", () => {
+    const entry = restoredDecision("tool_approval", "approved")
+    const request = entry.event.input_request!
+    request.tool_effect = { id: "effect-1", status: "ambiguous" }
+
+    const markup = renderToStaticMarkup(createElement(AgentTranscript, { entries: [entry] }))
+    expect(markup).toContain("Approved the tool call.")
+    expect(markup).toContain("The tool outcome is unknown.")
+  })
+
   it("passes a label and the original textless event to the custom renderer", () => {
     const entry = restoredDecision("tool_approval", "denied")
     const renderEvent = vi.fn((text: string) => createElement("mark", null, `Recorded: ${text}`))

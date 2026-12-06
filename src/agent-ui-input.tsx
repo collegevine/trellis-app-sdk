@@ -1,12 +1,21 @@
 import { useId, useRef, useState } from "react"
 import type { FormEvent } from "react"
 import { Button, Item, ItemActions, ItemContent, ItemTitle } from "./agent-elements.js"
-import type { AgentInputRequest, AgentInputResponse, AgentQuestion } from "./agents.js"
+import type { AgentInputRequest, AgentInputResponse, AgentQuestion, AgentToolEffect } from "./agents.js"
 
 export interface AgentInputCardProps {
   request: AgentInputRequest
   onRespond?: (response: AgentInputResponse) => void | Promise<void>
   disabled?: boolean
+}
+
+export const toolEffectText: Record<AgentToolEffect["status"], string> = {
+  queued: "Tool call queued.",
+  dispatching: "Tool call started.",
+  succeeded: "The tool call succeeded.",
+  failed: "The tool reported a failure.",
+  ambiguous: "The tool outcome is unknown.",
+  not_dispatched: "The tool call did not start."
 }
 
 /** A durable question or tool approval in an agent conversation. */
@@ -26,7 +35,8 @@ export function AgentInputCard({ request, ...props }: AgentInputCardProps) {
     ? "Input request expired"
     : outcome ? outcomes[outcome] : "Input request resolved"
 
-  return <p className="trellis-agent-input-resolution">{label}</p>
+  const effect = request.kind === "tool_approval" && request.tool_effect
+  return <p className="trellis-agent-input-resolution">{label}{effect ? ` · ${toolEffectText[effect.status]}` : null}</p>
 }
 
 function PendingInputCard({ request, onRespond, disabled }: AgentInputCardProps) {

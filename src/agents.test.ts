@@ -11,6 +11,7 @@ import {
   submitAgentExecution,
   TrellisAppApiError
 } from "./index.js"
+import type { AgentInputRequest } from "./index.js"
 import { SESSION_COOKIE, type SessionCookie } from "./auth/cookies.js"
 import { runWithRequest } from "./context.js"
 import { signedCookieHeader } from "./cookies.js"
@@ -259,6 +260,22 @@ describe("agent input and lifecycle controls", () => {
     expect(await withSession(() => listAgentInputRequests(CONVERSATION_ID, EXECUTION_ID, SESSION)))
       .toEqual([question, approval])
     expectRequest(`${INPUT_PATH}${HISTORY_QUERY}`, "GET")
+  })
+
+  it("keeps the tool execution effect separate from the recorded approval", async () => {
+    const recorded = {
+      ...approval,
+      kind: "tool_approval",
+      status: "resolved",
+      response: { outcome: "approved" },
+      continuation_execution_id: CONTINUATION_ID,
+      tool_effect: { id: INPUT_ID, status: "ambiguous" }
+    } satisfies AgentInputRequest
+    fetchMock.mockResolvedValue(jsonResponse(200, { data: { user_input_requests: [recorded] } }))
+
+    const [request] = await withSession(() => listAgentInputRequests(CONVERSATION_ID, EXECUTION_ID, SESSION))
+    expect(request).toEqual(recorded)
+    expect(request?.kind === "tool_approval" && request.tool_effect?.status).toBe("ambiguous")
   })
 
   it("uses PUT for question answers, preserving question IDs and the continuation handle", async () => {

@@ -8,7 +8,7 @@ import {
   Bubble, BubbleContent, Button, InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea,
   Message, MessageContent
 } from "./agent-elements.js"
-import { AgentInputCard } from "./agent-ui-input.js"
+import { AgentInputCard, toolEffectText } from "./agent-ui-input.js"
 
 export { AgentInputCard } from "./agent-ui-input.js"
 export type { AgentInputCardProps } from "./agent-ui-input.js"
@@ -98,6 +98,7 @@ function TranscriptRows({
   return entries.map((entry) => {
     const text = userEventText(entry.event)
     const artifacts = entry.output.artifacts
+    const effect = entry.event.input_request?.tool_effect
     const turn = (
       <article className="trellis-agent-turn" key={entry.id}>
         {text && (
@@ -106,7 +107,12 @@ function TranscriptRows({
               <span className="trellis-agent-message-role">You</span>
               <Bubble align="end" variant="muted" className="trellis-agent-user-bubble">
                 <BubbleContent className="trellis-agent-message-body">
-                  {renderEvent ? renderEvent(text, entry) : <p>{text}</p>}
+                  {renderEvent ? renderEvent(text, entry) : (
+                    <>
+                      <p>{text}</p>
+                      {effect && <p>{toolEffectText[effect.status]}</p>}
+                    </>
+                  )}
                 </BubbleContent>
               </Bubble>
             </MessageContent>
