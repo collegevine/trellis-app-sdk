@@ -596,6 +596,12 @@ from an authenticated app route. The SDK returns a private binary attachment
 response that the route can return to the browser. Pass the app route's URL
 through the UI kit's `artifactHref` callback to link the saved file in chat.
 
+Rails and the SDK download endpoint accept files up to 10 MiB. The SDK's
+buffered AWS Lambda adapter base64-encodes binary bodies. Lambda's 6 MB
+response envelope limits these downloads to less than 4.5 MiB after encoding
+and headers. Serve larger files through a server route that can deliver the
+full binary attachment. [AWS Lambda quotas](https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html)
+
 Use `respondToAgentInputRequest(conversationId, executionId, requestId,
 response, selection)` to answer or dismiss a question or to approve or deny a
 tool request. For `answered`, send an `answers` object with one string value
