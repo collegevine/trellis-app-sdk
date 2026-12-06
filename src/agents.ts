@@ -1,6 +1,7 @@
 import {
   queryString,
   request,
+  requestAttachment,
   requestNoContent,
   requireAuthenticatedMode,
   TrellisAppApiError
@@ -9,6 +10,8 @@ import { parseAgentExecutionStreamGrant, type AgentExecutionStreamGrant } from "
 import type { JsonValue } from "./ontology.js"
 
 const OPERATION = "Agent conversations"
+const MAX_ARTIFACT_BYTES = 10 * 1024 * 1024
+const ARTIFACT_ATTACHMENT = /^attachment; filename\*?=[ -~]+$/
 
 /** Text and the caller's idempotency key for a single agent turn. */
 export interface SubmitAgentExecutionInput {
@@ -104,6 +107,16 @@ export interface AgentPendingInputRequest {
   created_at: string
 }
 
+/** An explicitly published file belonging to a saved agent output. */
+export interface AgentArtifactReference {
+  id: string
+  name: string
+  /** Reported MIME type. Download responses use application/octet-stream. */
+  content_type: string
+  size_bytes: number
+  created_at: string
+}
+
 /** An accepted event and the corresponding saved agent output. */
 export interface AgentConversationEntry {
   id: string
@@ -120,6 +133,7 @@ export interface AgentConversationEntry {
     reason?: string
     text?: string
     input_requests?: AgentInputRequestSummary[]
+    artifacts?: AgentArtifactReference[]
   }
 }
 
@@ -209,6 +223,39 @@ export async function getAgentConversationHistory(
   }
   const query = queryString({ history_id: options.historyId, before: options.before, limit: options.limit })
   return request<AgentConversationHistory>(`${conversationPath(conversationId)}${query}`)
+}
+
+/**
+ * Download a published file from the selected history. Server-only.
+ * An authenticated app route can return this attachment response to the browser.
+ */
+export async function downloadAgentArtifact(
+  conversationId: string,
+  artifactId: string,
+  { historyId, signal }: AgentHistorySelection & { signal?: AbortSignal }
+): Promise<Response> {
+  requireAuthenticatedMode(OPERATION)
+  const path = `${conversationPath(conversationId)}/artifacts/${pathId(artifactId)}${historyQuery(historyId)}`
+  const response = await requestAttachment(path, signal)
+  const disposition = response.headers.get("Content-Disposition")
+  const length = response.headers.get("Content-Length")
+  if (
+    response.status !== 200 || response.headers.get("Content-Type") !== "application/octet-stream" ||
+    !disposition || !ARTIFACT_ATTACHMENT.test(disposition) ||
+    !length || !/^[0-9]{1,8}$/.test(length) || Number(length) > MAX_ARTIFACT_BYTES
+  ) {
+    await response.body?.cancel()
+    throw new TrellisAppApiError("Trellis App API returned an invalid attachment", 502, { error: "invalid_artifact_download" })
+  }
+  return new Response(response.body, {
+    headers: {
+      "Content-Type": "application/octet-stream",
+      "Content-Disposition": disposition,
+      "Content-Length": length,
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff"
+    }
+  })
 }
 
 /** List an execution's typed questions and tool approvals, including resolved inputs. Server-only. */

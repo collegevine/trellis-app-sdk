@@ -3,11 +3,14 @@ import { readFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import { basename, dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { Readable } from "node:stream"
+import { pipeline } from "node:stream/promises"
 import { build } from "esbuild"
 import {
   cancelAgentExecution,
   closeAgentConversation,
   createAgentExecutionStreamGrant,
+  downloadAgentArtifact,
   getAgentConversationHistory,
   getAgentExecution,
   listAgentInputRequests,
@@ -198,6 +201,9 @@ export async function serveLocalAgentDemo({
       }
       return grant
     }],
+    ["GET /api/artifact", input => downloadAgentArtifact(
+      field(input, "conversationId"), field(input, "artifactId"), selection(input)
+    )],
     ["GET /api/history", async input => {
       const history = await getAgentConversationHistory(field(input, "conversationId"), {
         historyId: input.historyId,
@@ -280,6 +286,12 @@ export async function serveLocalAgentDemo({
       const result = await asOperator(() => call(input))
       if (url.pathname === "/api/cancel" || url.pathname === "/api/close") {
         res.writeHead(204).end()
+        return
+      }
+      if (result instanceof Response) {
+        res.writeHead(result.status, Object.fromEntries(result.headers))
+        if (result.body) await pipeline(Readable.fromWeb(result.body), res)
+        else res.end()
         return
       }
       if (result === undefined) {

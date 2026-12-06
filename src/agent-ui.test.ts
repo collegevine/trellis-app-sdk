@@ -43,6 +43,20 @@ describe("AgentTranscript restored history", () => {
     expect(markup).toContain("<mark>Recorded: Denied the tool call.</mark>")
   })
 
+  it("uses the host's same-origin download link for an artifact-only reply", () => {
+    const entry = restoredDecision("question")
+    entry.output.text = undefined
+    const artifact = { id: "published-id", name: "Admissions report.csv", content_type: "text/csv", size_bytes: 84, created_at: entry.accepted_at }
+    entry.output.artifacts = [artifact]
+    const artifactHref = vi.fn((file) => `/files/${file.id}`)
+
+    const markup = renderToStaticMarkup(createElement(AgentTranscript, { entries: [entry], artifactHref }))
+
+    expect(artifactHref).toHaveBeenCalledExactlyOnceWith(artifact, entry)
+    expect(markup).toContain('<a href="/files/published-id">Admissions report.csv</a>')
+    expect(markup).not.toContain('data-status="completed"')
+  })
+
   it("renders a generic decision when the saved event lacks an outcome", () => {
     const entry = restoredDecision("question")
     const markup = renderToStaticMarkup(createElement(AgentTranscript, { entries: [entry] }))

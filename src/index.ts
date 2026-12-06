@@ -61,6 +61,7 @@ export {
   cancelAgentExecution,
   closeAgentConversation,
   createAgentExecutionStreamGrant,
+  downloadAgentArtifact,
   getAgentConversationHistory,
   getAgentExecution,
   listAgentInputRequests,
@@ -68,6 +69,7 @@ export {
   submitAgentExecution
 } from "./agents.js"
 export type {
+  AgentArtifactReference,
   AgentConversationEntry,
   AgentConversationHistory,
   AgentConversationHistoryOptions,

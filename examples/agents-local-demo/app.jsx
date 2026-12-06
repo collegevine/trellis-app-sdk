@@ -190,9 +190,12 @@ function followTurn(view, executionId) {
       render()
     },
     readExecution: () => api("execution", { query, signal }),
-    onExecution: execution => updateOutput({
-      status: execution.status, text: execution.result?.text, reason: execution.reason, ended_at: execution.ended_at
-    })
+    onExecution: execution => {
+      updateOutput({
+        status: execution.status, text: execution.result?.text, reason: execution.reason, ended_at: execution.ended_at
+      })
+      if (isCurrent()) void refresh(view)
+    }
   }).catch(error => {
     if (isCurrent()) {
       view.refreshError = errorText(error)
@@ -367,6 +370,7 @@ function ConversationPane({ view, selected }) {
         agent={agent}
         entries={view.entries.toReversed()}
         inputRequests={view.requests}
+        artifactHref={artifact => `/api/artifact?${new URLSearchParams(scoped(view, { artifactId: artifact.id }))}`}
         closed={record.closed}
         error={view.error || view.refreshError}
         sendDisabled={sendDisabled}

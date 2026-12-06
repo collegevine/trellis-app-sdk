@@ -213,9 +213,16 @@ function EnrollmentConversation({ chat, context, mcpEnabled }) {
         }
       },
       readExecution: () => callApi(streamSignal, "execution", { query }),
-      onExecution: value => updateOutput({
-        status: value.status, text: value.result?.text, reason: value.reason, ended_at: value.ended_at
-      })
+      onExecution: value => {
+        updateOutput({
+          status: value.status, text: value.result?.text, reason: value.reason, ended_at: value.ended_at
+        })
+        if (current(signal, historyId)) {
+          void loadHistory(signal, undefined, true).catch(cause => {
+            if (current(signal, historyId)) update({ error: errorText(cause) })
+          })
+        }
+      }
     }).catch(cause => {
       if (current(streamSignal, historyId)) update({ error: errorText(cause) })
     }).finally(() => {
@@ -359,6 +366,7 @@ function EnrollmentConversation({ chat, context, mcpEnabled }) {
       entries={state.entries}
       renderEvent={renderEvent}
       renderReply={renderReply}
+      artifactHref={artifact => `/api/artifact?${new URLSearchParams(scope(state.historyId, { artifactId: artifact.id }))}`}
       emptyState={state.busy && state.historyId ? "Loading conversation…" : "Ask about application trends, funnel drop-off, or campus performance."}
       inputRequests={state.requests}
       suggestions={mcpEnabled && context.termId === "fall-2025" && context.campusId === "north"

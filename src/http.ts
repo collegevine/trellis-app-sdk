@@ -93,12 +93,18 @@ export async function requestNoContent(
   }
 }
 
-function sendRequest(path: string, options: RequestOptions): Promise<Response> {
+export async function requestAttachment(path: string, signal?: AbortSignal): Promise<Response> {
+  const response = await sendRequest(path, { signal, redirect: "error" }, "application/octet-stream")
+  await requireSuccess(response)
+  return response
+}
+
+function sendRequest(path: string, options: RequestOptions, accept = "application/json"): Promise<Response> {
   const baseUrl = readEnv(ENV_TRELLIS_APP_API_URL)
 
   const headers: Record<string, string> = {
     ...authHeaders(options.withDeploymentSecret),
-    Accept: "application/json"
+    Accept: accept
   }
   if (options.body !== undefined) headers["Content-Type"] = "application/json"
   if (options.idempotencyKey !== undefined) headers["Idempotency-Key"] = options.idempotencyKey

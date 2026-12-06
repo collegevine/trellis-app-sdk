@@ -3,7 +3,7 @@
 import { MessageScroller } from "@shadcn/react/message-scroller"
 import { useId, useRef, useState } from "react"
 import type { FormEvent, KeyboardEvent, ReactNode } from "react"
-import type { AgentConversationEntry, AgentExecutionStatus, AgentInputRequest, AgentInputResponse } from "./agents.js"
+import type { AgentArtifactReference, AgentConversationEntry, AgentExecutionStatus, AgentInputRequest, AgentInputResponse } from "./agents.js"
 import {
   Bubble, BubbleContent, Button, InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea,
   Message, MessageContent
@@ -73,6 +73,8 @@ export interface AgentTranscriptProps {
   renderEvent?: (text: string, entry: AgentConversationEntry) => ReactNode
   /** Optional rich renderer. By default, saved text is displayed as plain text. */
   renderReply?: (text: string, entry: AgentConversationEntry) => ReactNode
+  /** Returns the app's authenticated attachment URL for a published artifact. */
+  artifactHref?: (artifact: AgentArtifactReference, entry: AgentConversationEntry) => string | undefined
 }
 
 /** Render accepted events and their saved output. */
@@ -85,7 +87,7 @@ export function AgentTranscript(props: AgentTranscriptProps) {
 }
 
 function TranscriptRows({
-  entries, emptyState = "Start a conversation with this agent.", renderEvent, renderReply, inScroller
+  entries, emptyState = "Start a conversation with this agent.", renderEvent, renderReply, artifactHref, inScroller
 }: AgentTranscriptProps & { inScroller?: boolean }) {
   if (!entries.length) {
     return inScroller
@@ -95,6 +97,7 @@ function TranscriptRows({
 
   return entries.map((entry) => {
     const text = userEventText(entry.event)
+    const artifacts = entry.output.artifacts
     const turn = (
       <article className="trellis-agent-turn" key={entry.id}>
         {text && (
@@ -113,7 +116,15 @@ function TranscriptRows({
           <MessageContent className="trellis-agent-message-body">
             <span className="trellis-agent-message-role">Agent</span>
             {entry.output.text && (renderReply ? renderReply(entry.output.text, entry) : <p>{entry.output.text}</p>)}
-            {(!entry.output.text || entry.output.status !== "completed") && (
+            {Boolean(artifacts?.length) && (
+              <ul aria-label="Attachments">
+                {artifacts?.map(artifact => {
+                  const href = artifactHref?.(artifact, entry)
+                  return <li key={artifact.id}>{href ? <a href={href}>{artifact.name}</a> : artifact.name}</li>
+                })}
+              </ul>
+            )}
+            {((!entry.output.text && !artifacts?.length) || entry.output.status !== "completed") && (
               <p className="trellis-agent-turn-status" data-status={entry.output.status}>{statusText[entry.output.status]}</p>
             )}
           </MessageContent>
@@ -224,7 +235,7 @@ export interface AgentChatProps extends AgentTranscriptProps {
 }
 
 /** A chat surface backed by app-owned state and server routes. */
-export function AgentChat({ agent, entries, emptyState, renderEvent, renderReply, inputRequests, suggestions, sendDisabled, maxMessageLength, closed, error, className, onSend, onCancel, onLoadEarlier, onClose, onRespond }: AgentChatProps) {
+export function AgentChat({ agent, entries, emptyState, renderEvent, renderReply, artifactHref, inputRequests, suggestions, sendDisabled, maxMessageLength, closed, error, className, onSend, onCancel, onLoadEarlier, onClose, onRespond }: AgentChatProps) {
   const titleId = useId()
   const controls = useAction()
   const active = entries.findLast(({ output }) => output.status === "pending" || output.status === "running")
@@ -246,7 +257,7 @@ export function AgentChat({ agent, entries, emptyState, renderEvent, renderReply
                   <Button type="button" disabled={controls.pending} onClick={() => void controls.run(onLoadEarlier, "Couldn't load earlier messages. Try again.")}>Load earlier messages</Button>
                 </MessageScroller.Item>
               )}
-              <TranscriptRows entries={entries} emptyState={emptyState} renderEvent={renderEvent} renderReply={renderReply} inScroller />
+              <TranscriptRows entries={entries} emptyState={emptyState} renderEvent={renderEvent} renderReply={renderReply} artifactHref={artifactHref} inScroller />
               {inputRequests?.map(({ executionId, request }) => (
                 <MessageScroller.Item key={request.id} messageId={`input:${request.id}`}>
                   <AgentInputCard request={request} disabled={closed || controls.pending} onRespond={onRespond ? (response) => onRespond(executionId, request.id, response) : undefined} />

@@ -590,6 +590,12 @@ events, saved output, and pending input summaries. Send `next_before` as
 `previous_history_id`, when provided, to read an older session in the same
 conversation.
 
+Explicitly published files appear in each history entry's `output.artifacts`.
+Pass the artifact ID and the same history handle to `downloadAgentArtifact`
+from an authenticated app route. The SDK returns a private binary attachment
+response that the route can return to the browser. Pass the app route's URL
+through the UI kit's `artifactHref` callback to link the saved file in chat.
+
 Use `respondToAgentInputRequest(conversationId, executionId, requestId,
 response, selection)` to answer or dismiss a question or to approve or deny a
 tool request. For `answered`, send an `answers` object with one string value

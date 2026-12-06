@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   cancelAgentExecution,
   closeAgentConversation,
+  downloadAgentArtifact,
   getAgentConversationHistory,
   getAgentExecution,
   listAgentInputRequests,
@@ -155,6 +156,48 @@ describe("agent executions", () => {
     )).rejects.toMatchObject({ name: "TrellisAppApiError", status: 400, body: { error: "invalid_request" } })
 
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+})
+
+describe("agent artifact downloads", () => {
+  const path = `${CONVERSATION_PATH}/artifacts/${INPUT_ID}${HISTORY_QUERY}`
+  const disposition = 'attachment; filename="report.html"'
+
+  it("returns a private binary attachment under the user's selected history", async () => {
+    const body = new Uint8Array([0, 128, 255])
+    fetchMock.mockResolvedValue(new Response(body, {
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "Content-Disposition": disposition,
+        "Content-Length": "3",
+        "X-Internal-Object-Key": "private-key",
+        "Set-Cookie": "internal=never-forward",
+      }
+    }))
+
+    const result = await withSession(() => downloadAgentArtifact(CONVERSATION_ID, INPUT_ID, SESSION))
+
+    expectRequest(path, "GET", undefined, "application/octet-stream")
+    expect(fetchMock.mock.calls[0]?.[1]?.redirect).toBe("error")
+    expect(result.headers.get("Content-Type")).toBe("application/octet-stream")
+    expect(result.headers.get("Content-Disposition")).toBe(disposition)
+    expect(result.headers.get("Content-Length")).toBe("3")
+    expect(result.headers.get("Cache-Control")).toBe("private, no-store")
+    expect(result.headers.get("X-Content-Type-Options")).toBe("nosniff")
+    expect(result.headers.get("Set-Cookie")).toBeNull()
+    expect(result.headers.get("X-Internal-Object-Key")).toBeNull()
+    expect(new Uint8Array(await result.arrayBuffer())).toEqual(body)
+  })
+
+  it("rejects inline content and preserves authorization errors", async () => {
+    fetchMock.mockResolvedValueOnce(new Response("<script>bad</script>", {
+      headers: { "Content-Type": "text/html", "Content-Disposition": 'inline; filename="bad.html"' }
+    })).mockResolvedValueOnce(jsonResponse(404, { error: "not_found" }))
+
+    await expect(withSession(() => downloadAgentArtifact(CONVERSATION_ID, INPUT_ID, SESSION)))
+      .rejects.toMatchObject({ status: 502, body: { error: "invalid_artifact_download" } })
+    await expect(withSession(() => downloadAgentArtifact(CONVERSATION_ID, INPUT_ID, SESSION)))
+      .rejects.toMatchObject({ status: 404, body: { error: "not_found" } })
   })
 })
 
@@ -328,14 +371,14 @@ function jsonResponse(status: number, body: unknown, headers?: Record<string, st
   return Response.json(body, { status, headers })
 }
 
-function expectRequest(path: string, method: string, body?: unknown): void {
+function expectRequest(path: string, method: string, body?: unknown, accept = "application/json"): void {
   const [url, init] = fetchMock.mock.calls[0]!
   expect(url).toBe(`${BASE_URL}/${path}`)
   expect(init?.method).toBe(method)
   expect(init?.headers).toMatchObject({
     Authorization: `Bearer ${OPERATOR_TOKEN}`,
     "X-Deployment-Secret": SECRET,
-    Accept: "application/json"
+    Accept: accept
   })
   if (body === undefined) {
     expect(init?.body).toBeUndefined()
