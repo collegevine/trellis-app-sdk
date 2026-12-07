@@ -18,7 +18,11 @@ Set the Rails `TRELLIS_V2_ADMIN_MCP_RESOURCES` map to the exact URLs of the
 five `rails_admin` entries, keyed by their aliases `trellis`, `tinybird`,
 `slate`, `salesforce`, and `databricks`. The TLS router sends those paths to
 the synthetic Rails instance. Give the fixture operator school-focus access
-and enable the fixture connector credentials and Databricks reader.
+and enable the fixture connector credentials and Databricks reader. For the
+Databricks connector check, configure the synthetic Rails fixture's school as
+demo-eligible and route the check to the demo reader. Use matching Rails and
+Databricks MCP builds so the connector uses the current token check and
+`databricks_demo_sql` tool.
 
 Configure Rails `TRELLIS_V2_MCP_READ_SCOPE` and Trellis Tools
 `MCP_V2_READ_SCOPE` as `ontology:query:read`. The Docker Harness needs
@@ -69,7 +73,7 @@ enrollment analysis requires the synthetic Access fixture to serve
 | Tinybird | `call_endpoint` with `agents__activity` |
 | Slate | `list_tables` |
 | Salesforce | `getUserInfo` |
-| Databricks | `databricks_sql` |
+| Databricks | `databricks_demo_sql` |
 | Trellis Tools | `query_ontology` with synthetic student ID `4242` |
 
 ## How admin chat gets MCP in local development

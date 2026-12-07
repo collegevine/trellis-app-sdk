@@ -39,7 +39,7 @@ function connectorInstructions() {
       'When the user asks to "Run the admin MCP connector check", make all six read calls for this turn.',
       'Call mcp__trellis__list_agents, mcp__slate__list_tables, and mcp__salesforce__getUserInfo with {}.',
       'Call mcp__tinybird__call_endpoint with {"endpoint_name":"agents__activity"}.',
-      'Call mcp__databricks__databricks_sql with {"statement":"SELECT 416 AS demo_marker"}.',
+      'Call mcp__databricks__databricks_demo_sql with {"statement":"SELECT 416 AS demo_marker"}.',
       'Call mcp__ontology__query_ontology with the seeded record query above.',
       'After the calls complete, give one short line per connector with its observed result or error. Continue checking the other connectors if one fails.'
     ].join("\n")

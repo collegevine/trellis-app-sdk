@@ -58,6 +58,6 @@
       "origin": "ap2560-enrollment-rails",
       "tenant_ids": ["20000000-0000-4000-8000-000000000007"]
     }],
-    "allowed_tools": ["databricks_sql"]
+    "allowed_tools": ["databricks_demo_sql"]
   }
 }
