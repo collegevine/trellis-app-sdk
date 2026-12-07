@@ -534,6 +534,35 @@ const selection = { historyId: receipt.history_id }
 const history = await getAgentConversationHistory(conversationId, { ...selection, limit: 20 })
 ```
 
+### Attach a file to an agent turn
+
+From your authenticated app server route, call `uploadAgentAttachment` with
+the file bytes and a stable, caller-generated UUID. The file is scoped to that
+operator's current conversation. Submit its returned ID with the turn. On a
+retry, reuse the upload UUID with the same bytes and metadata, and keep the
+same ordered attachment IDs on the turn's idempotency key.
+
+```ts
+import { submitAgentExecution, uploadAgentAttachment } from "@collegevine/trellis-app-sdk"
+
+const file = await uploadAgentAttachment(conversationId, {
+  attachmentId: crypto.randomUUID(),
+  filename: "synthetic-census.csv",
+  contentType: "text/csv",
+  bytes: new TextEncoder().encode("term,count\n2027,19\n")
+})
+await submitAgentExecution(conversationId, {
+  text: "What does the census say about enrollment?",
+  idempotencyKey: crypto.randomUUID(),
+  attachmentIds: [file.id]
+})
+```
+
+A file can be up to 4 MiB. A turn accepts up to four files totaling 8 MiB.
+The agent revision must allow `Read` in its tool policy so the Harness can
+read the admitted files. Conversation history includes attachment names and
+media types.
+
 Keep the conversation ID for the chat and use a new idempotency key of 1–128
 visible ASCII characters for each turn. Retry the same text with the same key.
 If the API returns `429`,

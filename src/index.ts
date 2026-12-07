@@ -67,10 +67,12 @@ export {
   listAgentInputRequests,
   resetAgentConversationSandbox,
   respondToAgentInputRequest,
-  submitAgentExecution
+  submitAgentExecution,
+  uploadAgentAttachment
 } from "./agents.js"
 export type {
   AgentArtifactReference,
+  AgentAttachmentReference,
   AgentConversationEntry,
   AgentConversationHistory,
   AgentConversationHistoryOptions,
@@ -88,7 +90,8 @@ export type {
   AgentQuestion,
   AgentToolEffect,
   AgentToolProgress,
-  SubmitAgentExecutionInput
+  SubmitAgentExecutionInput,
+  UploadAgentAttachmentInput
 } from "./agents.js"
 export type { AgentExecutionStreamGrant } from "./agent-stream.js"
 

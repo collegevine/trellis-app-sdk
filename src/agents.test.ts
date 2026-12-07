@@ -10,6 +10,7 @@ import {
   resetAgentConversationSandbox,
   respondToAgentInputRequest,
   submitAgentExecution,
+  uploadAgentAttachment,
   TrellisAppApiError
 } from "./index.js"
 import type { AgentInputRequest } from "./index.js"
@@ -21,6 +22,7 @@ const BASE_URL = "https://api.example.com/trellis/apps/api/v1"
 const OPERATOR_TOKEN = "tau_operator"
 const SECRET = "tas_deployment"
 const CONVERSATION_ID = "conversation-a"
+const ATTACHMENT_ID = "e634233f-10f3-4e6f-b5f0-13a43c59406d"
 const EXECUTION_ID = "3e511f3a-5e63-4e73-91e4-65f1106c59ea"
 const HISTORY_ID = "351ff4dd-b467-4612-ba96-2b733efd2db1"
 const INPUT_ID = "d1d7d534-e1ad-410b-8eb3-4e9e4c723a89"
@@ -67,6 +69,39 @@ describe("agent executions", () => {
     expect(fetchMock.mock.calls[0]![1]?.headers).toMatchObject({
       "Idempotency-Key": EXECUTION_INPUT.idempotencyKey
     })
+  })
+
+  it("uploads raw bytes under the conversation and submits the returned attachment ID", async () => {
+    const bytes = new TextEncoder().encode("Synthetic enrollment count: 19")
+    const attachment = { id: ATTACHMENT_ID, name: "Synthetic census.txt", content_type: "text/plain", size_bytes: bytes.length }
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { data: attachment }))
+    fetchMock.mockResolvedValueOnce(jsonResponse(202, { data: { id: EXECUTION_ID } }))
+
+    await withSession(async () => {
+      const receipt = await uploadAgentAttachment(CONVERSATION_ID, {
+        attachmentId: ATTACHMENT_ID, bytes, filename: attachment.name, contentType: attachment.content_type
+      })
+      expect(receipt).toEqual(attachment)
+      await submitAgentExecution(CONVERSATION_ID, { ...EXECUTION_INPUT, attachmentIds: [receipt.id] })
+    })
+
+    const [upload, submit] = fetchMock.mock.calls
+    expect(upload?.[0]).toBe(
+      `${BASE_URL}/${CONVERSATION_PATH}/attachments/${ATTACHMENT_ID}?filename=Synthetic+census.txt&content_type=text%2Fplain`
+    )
+    expect(upload?.[1]).toMatchObject({
+      method: "PUT", headers: { "Content-Type": "application/octet-stream" }, body: bytes
+    })
+    expect(JSON.parse(String(submit?.[1]?.body))).toEqual({
+      input: { text: EXECUTION_INPUT.text, attachment_ids: [ATTACHMENT_ID] }
+    })
+  })
+
+  it("rejects duplicate references before submitting a turn", async () => {
+    await expect(withSession(() => submitAgentExecution(CONVERSATION_ID, {
+      ...EXECUTION_INPUT, attachmentIds: [ATTACHMENT_ID, ATTACHMENT_ID]
+    }))).rejects.toMatchObject({ status: 400 })
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it.each(["!", "~".repeat(128)])("preserves visible ASCII idempotency keys at the length boundaries", async (idempotencyKey) => {
