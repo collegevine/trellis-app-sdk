@@ -1,11 +1,11 @@
 import { useId, useRef, useState } from "react"
 import type { FormEvent } from "react"
 import { Button, Item, ItemActions, ItemContent, ItemTitle } from "./agent-elements.js"
-import type { AgentInputRequest, AgentInputResponse, AgentQuestion, AgentToolEffect } from "./agents.js"
+import type { AgentInputDecision, AgentInputRequest, AgentQuestion, AgentToolEffect } from "./agents.js"
 
 export interface AgentInputCardProps {
   request: AgentInputRequest
-  onRespond?: (response: AgentInputResponse) => void | Promise<void>
+  onRespond?: (response: AgentInputDecision) => void | Promise<void>
   disabled?: boolean
 }
 
@@ -44,9 +44,11 @@ function PendingInputCard({ request, onRespond, disabled }: AgentInputCardProps)
   const inFlight = useRef(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
+  const [reviewingConfirmation, setReviewingConfirmation] = useState(false)
+  const requiresConfirmation = request.kind === "tool_approval" && request.tool_approval.confirmation_required
   const unavailable = disabled || busy || !onRespond
 
-  async function respond(response: AgentInputResponse) {
+  async function respond(response: AgentInputDecision) {
     if (unavailable || inFlight.current || !onRespond) return
     inFlight.current = true
     setBusy(true)
@@ -107,8 +109,15 @@ function PendingInputCard({ request, onRespond, disabled }: AgentInputCardProps)
         ) : (
           <>
             <p className="trellis-agent-input-tool"><code>{request.tool_approval.tool_name}</code></p>
+            {requiresConfirmation && (
+              <p className="trellis-agent-input-description" role="status">
+                {reviewingConfirmation
+                  ? "Review the tool and its arguments before confirming."
+                  : "This high-impact tool call requires explicit confirmation."}
+              </p>
+            )}
             {Object.keys(request.tool_approval.arguments).length > 0 && (
-              <details className="trellis-agent-input-arguments">
+              <details className="trellis-agent-input-arguments" open={reviewingConfirmation || undefined}>
                 <summary>Tool arguments</summary>
                 <pre>{JSON.stringify(request.tool_approval.arguments, null, 2)}</pre>
               </details>
@@ -121,9 +130,23 @@ function PendingInputCard({ request, onRespond, disabled }: AgentInputCardProps)
           <Button variant="outline" type="button" disabled={unavailable} onClick={() => void respond({ outcome: "denied" })}>
             Deny tool call
           </Button>
-          <Button variant="default" type="button" disabled={unavailable} onClick={() => void respond({ outcome: "approved" })}>
-            Approve tool call
-          </Button>
+          {reviewingConfirmation && requiresConfirmation ? (
+            <>
+              <Button key="back" variant="outline" type="button" disabled={unavailable} onClick={() => setReviewingConfirmation(false)}>
+                Back
+              </Button>
+              <Button key="confirm" variant="default" type="button" disabled={unavailable} onClick={() => void respond({ outcome: "confirmed" })}>
+                Confirm tool call
+              </Button>
+            </>
+          ) : (
+            <Button key="approve" variant="default" type="button" disabled={unavailable} onClick={() => {
+              if (requiresConfirmation) setReviewingConfirmation(true)
+              else void respond({ outcome: "approved" })
+            }}>
+              {requiresConfirmation ? "Review approval" : "Approve tool call"}
+            </Button>
+          )}
         </ItemActions>
       )}
       {error && <p className="trellis-agent-input-error" role="alert">{error}</p>}

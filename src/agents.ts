@@ -69,6 +69,9 @@ export type AgentInputResponse =
   | { outcome: "answered"; answers: Record<string, string>; reason?: never }
   | { outcome: "dismissed" | "approved" | "denied"; reason?: string; answers?: never }
 
+/** A submitted input decision. An explicit confirmation is recorded as an approval. */
+export type AgentInputDecision = AgentInputResponse | { outcome: "confirmed"; reason?: string; answers?: never }
+
 /** A model question and its suggested options when supplied. */
 export interface AgentQuestion {
   /** The key to use in an `answered` response's `answers`. */
@@ -93,7 +96,7 @@ export type AgentInputRequest = {
   continuation_execution_id?: string
 } & (
   | { kind: "question"; question: { questions: AgentQuestion[] } }
-  | { kind: "tool_approval"; tool_approval: { tool_name: string; arguments: Record<string, JsonValue> }; tool_effect?: AgentToolEffect }
+  | { kind: "tool_approval"; tool_approval: { tool_name: string; arguments: Record<string, JsonValue>; confirmation_required?: boolean }; tool_effect?: AgentToolEffect }
 )
 
 /** Reduced input state attached to an event or execution output in history. */
@@ -283,7 +286,7 @@ export async function respondToAgentInputRequest(
   conversationId: string,
   executionId: string,
   requestId: string,
-  response: AgentInputResponse,
+  response: AgentInputDecision,
   { historyId }: AgentHistorySelection
 ): Promise<AgentInputRequest> {
   requireAuthenticatedMode(OPERATION)

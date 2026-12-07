@@ -319,6 +319,23 @@ describe("agent input and lifecycle controls", () => {
     expectRequest(`${INPUT_PATH}/${INPUT_ID}/response${HISTORY_QUERY}`, "PUT", { response })
   })
 
+  it("sends explicit confirmation and returns the saved approval decision", async () => {
+    const response = { outcome: "confirmed" as const, reason: "Reviewed the exact call" }
+    const request = {
+      ...approval,
+      kind: "tool_approval",
+      status: "resolved",
+      tool_approval: { ...approval.tool_approval, confirmation_required: true },
+      response: { outcome: "approved", reason: response.reason }
+    } satisfies AgentInputRequest
+    fetchMock.mockResolvedValue(jsonResponse(202, { data: request }))
+
+    expect(await withSession(() => respondToAgentInputRequest(
+      CONVERSATION_ID, EXECUTION_ID, INPUT_ID, response, SESSION
+    ))).toEqual(request)
+    expectRequest(`${INPUT_PATH}/${INPUT_ID}/response${HISTORY_QUERY}`, "PUT", { response })
+  })
+
   it.each([
     [`${EXECUTION_PATH}/cancel`, () => cancelAgentExecution(CONVERSATION_ID, EXECUTION_ID, SESSION)],
     [`${CONVERSATION_PATH}/close`, () => closeAgentConversation(CONVERSATION_ID, SESSION)]

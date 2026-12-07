@@ -81,6 +81,7 @@ export type {
   AgentInputKind,
   AgentInputRequest,
   AgentInputRequestSummary,
+  AgentInputDecision,
   AgentInputResponse,
   AgentInputStatus,
   AgentPendingInputRequest,

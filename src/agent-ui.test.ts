@@ -2,6 +2,7 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
 import { AgentComposer, AgentTranscript } from "./agent-ui.js"
+import { AgentInputCard } from "./agent-ui-input.js"
 import type { AgentConversationEntry, AgentInputRequestSummary } from "./agents.js"
 
 const decisions = [
@@ -79,6 +80,25 @@ function suggestionButtons(markup: string) {
     .filter(([, attributes]) => attributes?.includes('type="button"'))
     .map(([, attributes, text]) => ({ text, disabled: attributes?.includes('disabled=""') }))
 }
+
+describe("AgentInputCard approval actions", () => {
+  it("opens review for protected tool calls and keeps denial available", () => {
+    const markup = renderToStaticMarkup(createElement(AgentInputCard, {
+      request: {
+        id: "protected-approval",
+        kind: "tool_approval",
+        status: "pending",
+        tool_approval: { tool_name: "Write", arguments: { path: "report.txt" }, confirmation_required: true }
+      },
+      onRespond: vi.fn()
+    }))
+
+    expect(suggestionButtons(markup)).toEqual([
+      { text: "Deny tool call", disabled: false },
+      { text: "Review approval", disabled: false }
+    ])
+  })
+})
 
 describe("AgentComposer Unicode limits", () => {
   it("uses code points for the default message limit without a native UTF-16 cap", () => {

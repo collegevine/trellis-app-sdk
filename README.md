@@ -610,6 +610,9 @@ returns the recorded response. If Rails returns `409` with
 `conversation_grant_changed`, read the original request with
 `listAgentInputRequests` to check whether the response was recorded. Stream any
 returned `continuation_execution_id` with the same history selection.
+A tool request with `tool_approval.confirmation_required` needs a separate review
+step. Send `{ outcome: "confirmed" }` after explicit confirmation. The saved
+response is `approved`, and the chat UI offers this review step automatically.
 An approved tool request can also include a stable `tool_effect.id`. Its status
 tracks the attempted tool invocation separately from the decision. For example,
 an approved request can have an `ambiguous` effect when execution could not be

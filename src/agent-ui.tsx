@@ -3,7 +3,7 @@
 import { MessageScroller } from "@shadcn/react/message-scroller"
 import { useId, useRef, useState } from "react"
 import type { FormEvent, KeyboardEvent, ReactNode } from "react"
-import type { AgentArtifactReference, AgentConversationEntry, AgentExecutionStatus, AgentInputRequest, AgentInputResponse } from "./agents.js"
+import type { AgentArtifactReference, AgentConversationEntry, AgentExecutionStatus, AgentInputDecision, AgentInputRequest, AgentInputResponse } from "./agents.js"
 import {
   Bubble, BubbleContent, Button, InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea,
   Message, MessageContent
@@ -227,7 +227,7 @@ export interface AgentChatProps extends AgentTranscriptProps {
   /** Supply when the app has an older history cursor. */
   onLoadEarlier?: () => void | Promise<void>
   onClose?: () => void | Promise<void>
-  onRespond?: (executionId: string, requestId: string, response: AgentInputResponse) => void | Promise<void>
+  onRespond?: (executionId: string, requestId: string, response: AgentInputDecision) => void | Promise<void>
   inputRequests?: readonly AgentChatInputRequest[]
   suggestions?: readonly string[]
   /** Temporarily pause sends while the app loads conversation state. */
