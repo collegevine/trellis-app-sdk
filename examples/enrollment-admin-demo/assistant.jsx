@@ -3,7 +3,9 @@ import { createRoot } from "react-dom/client"
 import MarkdownIt from "markdown-it"
 import { AgentChat } from "@collegevine/trellis-app-sdk/agent-ui"
 import { uploadDemoAttachment } from "../shared/agent-input-attachment.mjs"
-import { followAgentExecution, keepStreamingOutput } from "../shared/agent-execution-stream.mjs"
+import { followAgentExecution, inputRequestSummary, keepStreamingOutput } from "../shared/agent-execution-stream.mjs"
+
+import { MAX_ENROLLMENT_MESSAGE_LENGTH } from "./chat-policy.mjs"
 
 const storageKey = "trellis-enrollment-admin-agent-chat-v2"
 const suggestions = [
@@ -156,6 +158,7 @@ function EnrollmentConversation({ chat, context, mcpEnabled }) {
     before: "",
     closed: false,
     error: "",
+    streamError: "",
     busy: Boolean(chat.historyId)
   }))
   const latest = useRef(state)
@@ -207,26 +210,27 @@ function EnrollmentConversation({ chat, context, mcpEnabled }) {
       query,
       signal: streamSignal,
       onPreview: (text, tools) => updateOutput({ status: "running", text, tools }),
-      onInput: async () => {
-        const details = await inputDetails(streamSignal, historyId, executionId)
+      onInput: async (requestSignal = streamSignal) => {
+        const details = await inputDetails(requestSignal, historyId, executionId)
         if (current(streamSignal, historyId) && !latest.current.closed) {
           update({ requests: replaceInputs(executionId, details) })
         }
       },
-      readExecution: () => callApi(streamSignal, "execution", { query }),
-      onExecution: value => {
-        updateOutput({
-          status: value.status, text: value.result?.text, widgets: value.result?.widgets,
-          reason: value.reason, ended_at: value.ended_at
+      readExecution: requestSignal => callApi(requestSignal, "execution", { query }),
+      readHistory: async requestSignal => {
+        const page = await callApi(requestSignal, "history", { query: scope(historyId, { limit: 12 }) })
+        return page.history_id === historyId ? page.entries.find(entry => entry.id === executionId) : undefined
+      },
+      onResult: output => {
+        if (!current(streamSignal, historyId) || latest.current.closed) return
+        update({ streamError: "" })
+        updateOutput({ text: undefined, tools: undefined, ...output })
+        void loadHistory(signal, undefined, true).catch(cause => {
+          if (current(signal, historyId)) update({ error: errorText(cause) })
         })
-        if (current(signal, historyId)) {
-          void loadHistory(signal, undefined, true).catch(cause => {
-            if (current(signal, historyId)) update({ error: errorText(cause) })
-          })
-        }
       }
     }).catch(cause => {
-      if (current(streamSignal, historyId)) update({ error: errorText(cause) })
+      if (current(streamSignal, historyId)) update({ streamError: errorText(cause) })
     }).finally(() => {
       if (streams.current.get(key) === controller) streams.current.delete(key)
     })
@@ -370,7 +374,7 @@ function EnrollmentConversation({ chat, context, mcpEnabled }) {
       if (continuation && !latest.current.entries.some(({ id }) => id === continuation)) {
         const entry = queuedEntry(continuation, new Date().toISOString(), {
           kind: "user-input-response",
-          input_request: { id: requestId, kind: result.kind, status: "resolved", outcome: response.outcome }
+          input_request: inputRequestSummary(result)
         })
         update({ entries: [...latest.current.entries, entry] })
         followTurn(signal, historyId, continuation)
@@ -400,9 +404,9 @@ function EnrollmentConversation({ chat, context, mcpEnabled }) {
         ? [aidAnalysisSuggestion, ...suggestions]
         : suggestions}
       sendDisabled={state.busy}
-      maxMessageLength={1000}
+      maxMessageLength={MAX_ENROLLMENT_MESSAGE_LENGTH}
       closed={state.closed}
-      error={state.error}
+      error={state.error || state.streamError}
       onSend={send}
       onResubmit={state.historyId ? resubmit : undefined}
       uploadAttachment={(file) => uploadDemoAttachment(chat.id, file, lifetime.current?.signal)}

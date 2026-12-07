@@ -2,6 +2,7 @@ import { AgentExecutionStreamProtocolError, openAgentExecutionStream, readAgentE
 
 const MAX_ATTEMPT_MS = 75_000
 const RETRY_LIMIT = 6
+const SAVED_RESULT_TIMEOUT_MS = 15_000
 
 function isActiveStatus(status) {
   return status === "pending" || status === "running"
@@ -11,6 +12,31 @@ function isActiveStatus(status) {
 export function keepStreamingOutput(entry, current) {
   if (!current || !isActiveStatus(entry.output.status) || current.output.status === "pending") return entry
   return { ...entry, output: { ...entry.output, ...current.output } }
+}
+
+// Project only the response fields that belong in conversation history.
+export function inputRequestSummary(request) {
+  return {
+    id: request.id, kind: request.kind, status: request.status,
+    outcome: request.response?.outcome, tool_effect: request.tool_effect,
+    continuation_execution_id: request.continuation_execution_id
+  }
+}
+
+async function readStored(reader, signal) {
+  if (!reader || signal.aborted) return
+  try {
+    return await reader(AbortSignal.any([signal, AbortSignal.timeout(SAVED_RESULT_TIMEOUT_MS)]))
+  } catch {
+    // A failed recovery request cannot replace the stream error or its retry budget.
+  }
+}
+
+function executionOutput(execution) {
+  return {
+    status: execution.status, text: execution.result?.text, widgets: execution.result?.widgets,
+    reason: execution.reason, ended_at: execution.ended_at
+  }
 }
 
 function pause(milliseconds, signal) {
@@ -36,7 +62,7 @@ function streamError(response, details) {
 
 /** Follow one turn. Recover durable state after terminal, a consumed cursor, or lost preview. */
 export async function followAgentExecution({
-  query, signal, onPreview, onInput, readExecution, onExecution
+  query, signal, onPreview, onInput, readExecution, readHistory, onResult
 }) {
   let cursor
   let text = ""
@@ -50,6 +76,7 @@ export async function followAgentExecution({
     const started = Date.now()
     let advanced = false
     let retryAfter = 0
+    let interrupted = false
     try {
       if (!terminal && !replayExpired) {
         const attempt = AbortSignal.any([signal, AbortSignal.timeout(MAX_ATTEMPT_MS)])
@@ -108,17 +135,33 @@ export async function followAgentExecution({
           }
         }
       }
+    } catch (error) {
+      if (signal.aborted) return
+      if (error instanceof AgentExecutionStreamProtocolError) throw error
+      if (error.status >= 400 && error.status < 500 && ![408, 429].includes(error.status)) throw error
+      interrupted = true
+      retryAfter = (Number(error.retryAfter ?? error.retrySeconds) || 0) * 1000
+    }
 
-      if (terminal || replayExpired) {
-        const execution = await readExecution()
-        if (signal.aborted) return
-        if (!isActiveStatus(execution.status)) {
-          if (replayExpired) await onInput()
-          if (!signal.aborted) onExecution(execution)
-          return
-        }
-        if (terminal) throw new Error("The stored agent result is not ready.")
-        await onInput()
+    // A normal authorization rotation may contain only keepalives. A short EOF
+    // or transient endpoint failure can also mean the execution already ended.
+    const elapsed = Date.now() - started
+    if (advanced || (!interrupted && !terminal && !replayExpired && elapsed >= 10_000)) failures = 0
+    if (terminal || replayExpired || interrupted || elapsed < 10_000) {
+      const execution = await readStored(readExecution, signal)
+      let output = execution && executionOutput(execution)
+      if (!output || (isActiveStatus(output.status) && failures >= RETRY_LIMIT)) {
+        const entry = await readStored(readHistory, signal)
+        output = entry?.output ?? output
+      }
+      if (signal.aborted) return
+      if (output && !isActiveStatus(output.status)) {
+        onResult(output)
+        return
+      }
+
+      if (replayExpired && output) {
+        await readStored(onInput, signal)
         if (signal.aborted) return
         text = ""
         tools.clear()
@@ -126,15 +169,6 @@ export async function followAgentExecution({
         cursor = undefined
         replayExpired = false
       }
-
-      // A normal authorization rotation may contain only keepalives.
-      if (advanced || Date.now() - started >= 10_000) failures = 0
-    } catch (error) {
-      if (signal.aborted) return
-      if (error instanceof AgentExecutionStreamProtocolError) throw error
-      if (error.status >= 400 && error.status < 500 && ![408, 429].includes(error.status)) throw error
-      if (advanced) failures = 0
-      retryAfter = (Number(error.retryAfter ?? error.retrySeconds) || 0) * 1000
     }
 
     if (++failures > RETRY_LIMIT) {

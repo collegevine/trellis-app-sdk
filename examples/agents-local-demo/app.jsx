@@ -1,7 +1,7 @@
 import { createRoot } from "react-dom/client"
 import { AgentChat } from "@collegevine/trellis-app-sdk/agent-ui"
 import { uploadDemoAttachment } from "../shared/agent-input-attachment.mjs"
-import { followAgentExecution, keepStreamingOutput } from "../shared/agent-execution-stream.mjs"
+import { followAgentExecution, inputRequestSummary, keepStreamingOutput } from "../shared/agent-execution-stream.mjs"
 
 const localKey = "trellis-admin-demo-conversations-v2"
 const pageSize = 15
@@ -182,21 +182,26 @@ function followTurn(view, executionId) {
     query,
     signal,
     onPreview: (text, tools) => updateOutput({ status: "running", text, tools }),
-    onInput: async () => {
-      const details = await api("input", { query, signal })
+    onInput: async (requestSignal = signal) => {
+      const details = await api("input", { query, signal: requestSignal })
       if (!isCurrent()) return
       view.requests = [...view.requests.filter(item => item.executionId !== executionId),
         ...details.filter(request => request.status === "pending" && !view.resolvedInputs.has(request.id))
           .map(request => ({ executionId, request }))]
       render()
     },
-    readExecution: () => api("execution", { query, signal }),
-    onExecution: execution => {
-      updateOutput({
-        status: execution.status, text: execution.result?.text, widgets: execution.result?.widgets,
-        reason: execution.reason, ended_at: execution.ended_at
+    readExecution: requestSignal => api("execution", { query, signal: requestSignal }),
+    readHistory: async requestSignal => {
+      const page = await api("history", {
+        query: { conversationId: query.conversationId, historyId, limit: pageSize }, signal: requestSignal
       })
-      if (isCurrent()) void refresh(view)
+      return page.history_id === historyId ? page.entries.find(entry => entry.id === executionId) : undefined
+    },
+    onResult: output => {
+      if (!isCurrent()) return
+      view.refreshError = ""
+      updateOutput({ text: undefined, tools: undefined, ...output })
+      void refresh(view)
     }
   }).catch(error => {
     if (isCurrent()) {
@@ -315,7 +320,7 @@ function respond(view, executionId, requestId, response) {
     const continuation = resolved.continuation_execution_id
     if (continuation && !view.entries.some(({ id }) => id === continuation)) {
       const entry = queuedEntry(continuation, new Date().toISOString(), "", "user-input-response")
-      entry.event.input_request = { id: requestId, kind: resolved.kind, status: "resolved", outcome: response.outcome }
+      entry.event.input_request = inputRequestSummary(resolved)
       view.entries = [entry, ...view.entries]
       followTurn(view, continuation)
     }

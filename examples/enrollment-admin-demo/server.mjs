@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises"
 import { buildAgentDemoClient, DemoError, serveLocalAgentDemo } from "../shared/local-agent-demo.mjs"
+import { MAX_ENROLLMENT_MESSAGE_LENGTH } from "./chat-policy.mjs"
 
 const data = JSON.parse(await readFile(new URL("enrollment-data.json", import.meta.url), "utf8"))
 
@@ -20,7 +21,11 @@ function enrollmentScope({ termId = data.defaultTermId, campusId = "all" }) {
 }
 
 function prepareText(text, input) {
-  return text + scopeContext.start + JSON.stringify(enrollmentScope(input)) + scopeContext.end
+  const message = text.trim()
+  if (!message || [...message].length > MAX_ENROLLMENT_MESSAGE_LENGTH) {
+    throw new DemoError(400, "invalid_enrollment_message", `Enter a message of at most ${MAX_ENROLLMENT_MESSAGE_LENGTH} characters.`)
+  }
+  return message + scopeContext.start + JSON.stringify(enrollmentScope(input)) + scopeContext.end
 }
 
 function presentHistory(history) {
