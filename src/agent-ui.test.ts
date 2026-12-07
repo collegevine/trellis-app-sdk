@@ -117,6 +117,26 @@ describe("AgentInputCard approval actions", () => {
   })
 })
 
+it("offers a custom answer beside choices and allows questions to be skipped", () => {
+  const markup = renderToStaticMarkup(createElement(AgentInputCard, {
+    request: {
+      id: "two-questions",
+      kind: "question",
+      status: "pending",
+      question: { questions: [
+        { id: "first", text: "Which program?", options: [{ label: "Engineering" }] },
+        { id: "second", text: "Which campus?" }
+      ] }
+    },
+    onRespond: vi.fn()
+  }))
+
+  expect(markup).toContain("Engineering")
+  expect(markup).toContain("Custom answer")
+  expect(markup).toContain("Which campus?")
+  expect(markup).not.toMatch(/(?:<input|<textarea)\b[^>]*\brequired/)
+})
+
 describe("AgentComposer Unicode limits", () => {
   it("uses code points for the default message limit without a native UTF-16 cap", () => {
     const suggestion = "😀".repeat(8_193)

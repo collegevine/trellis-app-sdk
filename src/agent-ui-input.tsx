@@ -70,12 +70,13 @@ function PendingInputCard({ request, onRespond, disabled }: AgentInputCardProps)
     const data = new FormData(event.currentTarget)
     const entries = request.question.questions.map((question, index) => {
       const values = data.getAll(questionName(index)).filter((value): value is string => typeof value === "string")
-      const answer = question.options?.length ? values.join(", ") : (values[0]?.trim() ?? "")
-      return [question.id, answer] as const
-    })
+      const custom = data.get(customAnswerName(index))
+      if (typeof custom === "string" && custom.trim()) values.push(custom.trim())
+      return [question.id, values.join(", ")] as const
+    }).filter(([, value]) => value)
 
-    if (entries.length === 0 || entries.some(([, value]) => !value)) {
-      setError("Answer each question before submitting.")
+    if (entries.length === 0) {
+      setError("Answer at least one question before submitting.")
       return
     }
     const encoder = new TextEncoder()
@@ -158,9 +159,16 @@ function questionName(index: number): string {
   return `agent-question-${index}`
 }
 
+function customAnswerName(index: number): string {
+  return `${questionName(index)}-custom`
+}
+
 function QuestionField({ question, index, disabled }: { question: AgentQuestion; index: number; disabled: boolean }) {
   const fieldId = useId()
+  const [choice, setChoice] = useState<number | null>(null)
+  const [customAnswer, setCustomAnswer] = useState("")
   const name = questionName(index)
+  const customName = customAnswerName(index)
   const { header, text, options, multi_select } = question
 
   if (!options?.length) {
@@ -170,7 +178,7 @@ function QuestionField({ question, index, disabled }: { question: AgentQuestion;
           {header && <span className="trellis-agent-input-topic">{header}</span>}
           {text}
         </label>
-        <textarea id={fieldId} name={name} rows={2} required disabled={disabled} />
+        <textarea id={fieldId} name={customName} rows={2} disabled={disabled} />
       </div>
     )
   }
@@ -183,13 +191,33 @@ function QuestionField({ question, index, disabled }: { question: AgentQuestion;
       </legend>
       {options.map((option, optionIndex) => (
         <label key={optionIndex} className="trellis-agent-input-choice">
-          <input type={multi_select ? "checkbox" : "radio"} name={name} value={option.label} required={!multi_select} />
+          <input
+            type={multi_select ? "checkbox" : "radio"}
+            name={name}
+            value={option.label}
+            checked={multi_select ? undefined : choice === optionIndex}
+            onChange={multi_select ? undefined : () => {
+              setChoice(optionIndex)
+              setCustomAnswer("")
+            }}
+          />
           <span>
             {option.label}
             {option.description && <span className="trellis-agent-input-description">{option.description}</span>}
           </span>
         </label>
       ))}
+      <label htmlFor={fieldId}>Custom answer</label>
+      <textarea
+        id={fieldId}
+        name={customName}
+        rows={2}
+        value={customAnswer}
+        onChange={(event) => {
+          setCustomAnswer(event.target.value)
+          if (!multi_select) setChoice(null)
+        }}
+      />
     </fieldset>
   )
 }
