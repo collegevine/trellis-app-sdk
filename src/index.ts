@@ -90,6 +90,7 @@ export type {
   AgentQuestion,
   AgentToolEffect,
   AgentToolProgress,
+  AgentWidget,
   SubmitAgentExecutionInput,
   UploadAgentAttachmentInput
 } from "./agents.js"

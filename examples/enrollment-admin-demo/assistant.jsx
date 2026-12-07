@@ -215,7 +215,8 @@ function EnrollmentConversation({ chat, context, mcpEnabled }) {
       readExecution: () => callApi(streamSignal, "execution", { query }),
       onExecution: value => {
         updateOutput({
-          status: value.status, text: value.result?.text, reason: value.reason, ended_at: value.ended_at
+          status: value.status, text: value.result?.text, widgets: value.result?.widgets,
+          reason: value.reason, ended_at: value.ended_at
         })
         if (current(signal, historyId)) {
           void loadHistory(signal, undefined, true).catch(cause => {

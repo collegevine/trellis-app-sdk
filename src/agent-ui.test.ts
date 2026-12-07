@@ -26,6 +26,23 @@ function restoredDecision(kind: AgentInputRequestSummary["kind"], outcome?: Agen
 }
 
 describe("AgentTranscript restored history", () => {
+  it("renders saved widget values as text and offers only explicit prompt actions", () => {
+    const entry = restoredDecision("question", "answered")
+    entry.output.widgets = [
+      { id: "metric", version: 1, kind: "metric", title: "Enrollment <script>", value: "42",
+        actions: [{ label: "Compare cohorts", prompt: "Compare cohorts." }] },
+      { id: "chart", version: 1, kind: "chart", title: "By campus", points: [{ label: "North", value: 32 }] },
+      { id: "table", version: 1, kind: "table", title: "Campus totals", columns: ["Campus", "Number"], rows: [["South", "10"]] }
+    ]
+    const markup = renderToStaticMarkup(createElement(AgentTranscript, { entries: [entry], onWidgetPrompt: vi.fn() }))
+
+    expect(markup).toContain("Enrollment &lt;script&gt;")
+    expect(markup).not.toContain("<script>")
+    expect(markup).toContain("<meter")
+    expect(markup).toContain("<table")
+    expect(markup).toContain("Compare cohorts")
+  })
+
   it.each(decisions)("renders a %s with the recorded %s outcome before the agent reply", (kind, outcome, label) => {
     const entry = restoredDecision(kind, outcome)
     const markup = renderToStaticMarkup(createElement(AgentTranscript, { entries: [entry] }))

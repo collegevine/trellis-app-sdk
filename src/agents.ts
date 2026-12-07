@@ -60,7 +60,7 @@ export interface AgentExecution {
   status: AgentExecutionStatus
   ended_at?: string
   reason?: string
-  result?: { text: string }
+  result?: { text: string; widgets?: AgentWidget[] }
 }
 
 /** Selects the history that owns the operation. */
@@ -116,6 +116,18 @@ export interface AgentToolProgress {
   name: string
   status: "running" | "succeeded" | "failed"
 }
+
+/** A durable declarative widget shown alongside an assistant response. */
+export type AgentWidget = {
+  id: string
+  version: 1
+  title: string
+  actions?: { label: string; prompt: string }[]
+} & (
+  | { kind: "metric"; value: string }
+  | { kind: "chart"; points: { label: string; value: number }[] }
+  | { kind: "table"; columns: string[]; rows: string[][] }
+)
 
 /** A typed input request, with its recorded response and continuation when present. */
 export type AgentInputRequest = {
@@ -175,6 +187,7 @@ export interface AgentConversationEntry {
     input_requests?: AgentInputRequestSummary[]
     artifacts?: AgentArtifactReference[]
     tools?: AgentToolProgress[]
+    widgets?: AgentWidget[]
   }
 }
 

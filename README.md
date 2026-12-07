@@ -646,6 +646,12 @@ An approved tool request can also include a stable `tool_effect.id`. Its status
 tracks the attempted tool invocation separately from the decision. For example,
 an approved request can have an `ambiguous` effect when execution could not be
 confirmed. Read the input request or conversation history for the latest status.
+
+While a turn runs, `tool_progress` frames report a public tool ID, name, and
+status. The UI Kit renders them when the host places the latest frame per tool
+ID in the active entry's `output.tools`. Saved widgets are available through
+`result.widgets` and `output.widgets` after completion. `AgentChat` renders
+the declarative widgets and adds the selected follow-up prompt to its draft.
 `cancelAgentExecution(conversationId, executionId, selection)`
 cancels a turn. `closeAgentConversation(conversationId, selection)` closes the
 selected session and keeps its history readable.

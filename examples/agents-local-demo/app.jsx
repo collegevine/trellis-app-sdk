@@ -192,7 +192,8 @@ function followTurn(view, executionId) {
     readExecution: () => api("execution", { query, signal }),
     onExecution: execution => {
       updateOutput({
-        status: execution.status, text: execution.result?.text, reason: execution.reason, ended_at: execution.ended_at
+        status: execution.status, text: execution.result?.text, widgets: execution.result?.widgets,
+        reason: execution.reason, ended_at: execution.ended_at
       })
       if (isCurrent()) void refresh(view)
     }

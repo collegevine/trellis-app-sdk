@@ -1,7 +1,7 @@
 "use client"
 
 import { MessageScroller } from "@shadcn/react/message-scroller"
-import { useId, useRef, useState } from "react"
+import { useEffect, useId, useRef, useState } from "react"
 import type { FormEvent, KeyboardEvent, ReactNode } from "react"
 import type { AgentArtifactReference, AgentConversationEntry, AgentExecutionStatus, AgentInputDecision, AgentInputRequest, AgentInputResponse } from "./agents.js"
 import {
@@ -9,6 +9,7 @@ import {
   Message, MessageContent
 } from "./agent-elements.js"
 import { AgentInputCard, toolEffectText } from "./agent-ui-input.js"
+import { AgentWidgetFigure } from "./agent-widget.js"
 
 export { AgentInputCard } from "./agent-ui-input.js"
 export type { AgentInputCardProps } from "./agent-ui-input.js"
@@ -75,6 +76,8 @@ export interface AgentTranscriptProps {
   renderReply?: (text: string, entry: AgentConversationEntry) => ReactNode
   /** Returns the app's authenticated attachment URL for a published artifact. */
   artifactHref?: (artifact: AgentArtifactReference, entry: AgentConversationEntry) => string | undefined
+  /** Prepares a widget action's prompt for the conversation that owns the saved message. */
+  onWidgetPrompt?: (prompt: string, entry: AgentConversationEntry) => void
 }
 
 /** Render accepted events and their saved output. */
@@ -87,7 +90,7 @@ export function AgentTranscript(props: AgentTranscriptProps) {
 }
 
 function TranscriptRows({
-  entries, emptyState = "Start a conversation with this agent.", renderEvent, renderReply, artifactHref, inScroller
+  entries, emptyState = "Start a conversation with this agent.", renderEvent, renderReply, artifactHref, onWidgetPrompt, inScroller
 }: AgentTranscriptProps & { inScroller?: boolean }) {
   if (!entries.length) {
     return inScroller
@@ -98,6 +101,7 @@ function TranscriptRows({
   return entries.map((entry) => {
     const text = userEventText(entry.event)
     const artifacts = entry.output.artifacts
+    const widgets = entry.output.widgets
     const tools = entry.output.status === "running" ? entry.output.tools : undefined
     const effect = entry.event.input_request?.tool_effect
     const turn = (
@@ -130,6 +134,9 @@ function TranscriptRows({
               </ul>
             ) : null}
             {entry.output.text && (renderReply ? renderReply(entry.output.text, entry) : <p>{entry.output.text}</p>)}
+            {widgets?.map(widget => (
+              <AgentWidgetFigure key={widget.id} widget={widget} onPrompt={onWidgetPrompt && (prompt => onWidgetPrompt(prompt, entry))} />
+            ))}
             {Boolean(artifacts?.length) && (
               <ul aria-label="Attachments">
                 {artifacts?.map(artifact => {
@@ -138,7 +145,7 @@ function TranscriptRows({
                 })}
               </ul>
             )}
-            {((!entry.output.text && !artifacts?.length) || entry.output.status !== "completed") && (
+            {((!entry.output.text && !artifacts?.length && !widgets?.length) || entry.output.status !== "completed") && (
               <p className="trellis-agent-turn-status" data-status={entry.output.status}>{statusText[entry.output.status]}</p>
             )}
           </MessageContent>
@@ -159,6 +166,8 @@ export interface AgentComposerProps {
   /** Maximum Unicode code points in the trimmed message, including suggestions. */
   maxMessageLength?: number
   placeholder?: string
+  /** An explicit request to add a suggested prompt to the current draft. */
+  promptSuggestion?: { prompt: string }
 }
 
 function fitsMessageLimit(text: string, limit: number) {
@@ -170,10 +179,16 @@ function fitsMessageLimit(text: string, limit: number) {
 }
 
 /** A text composer with explicit send and optional stop controls. */
-export function AgentComposer({ onSend, onStop, suggestions, disabled, sendDisabled, maxMessageLength = 16_384, placeholder = "Ask the agent…" }: AgentComposerProps) {
+export function AgentComposer({ onSend, onStop, suggestions, disabled, sendDisabled, maxMessageLength = 16_384, placeholder = "Ask the agent…", promptSuggestion }: AgentComposerProps) {
   const labelId = useId()
   const limitId = `${labelId}-limit`
   const [draft, setDraft] = useState("")
+  const composerRef = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => {
+    if (!promptSuggestion) return
+    setDraft(previous => previous.trim() ? `${previous}\n${promptSuggestion.prompt}` : promptSuggestion.prompt)
+    composerRef.current?.focus()
+  }, [promptSuggestion])
   const sendAction = useAction()
   const stopAction = useAction()
   const blocked = disabled || sendDisabled || sendAction.pending
@@ -211,7 +226,7 @@ export function AgentComposer({ onSend, onStop, suggestions, disabled, sendDisab
       ) : null}
       <label className="trellis-agent-visually-hidden" htmlFor={labelId}>Message</label>
       <InputGroup className="trellis-agent-prompt">
-        <InputGroupTextarea id={labelId} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={handleKey} placeholder={placeholder} disabled={disabled} rows={2} aria-invalid={overLimit || undefined} aria-describedby={overLimit ? limitId : undefined} />
+        <InputGroupTextarea ref={composerRef} id={labelId} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={handleKey} placeholder={placeholder} disabled={disabled} rows={2} aria-invalid={overLimit || undefined} aria-describedby={overLimit ? limitId : undefined} />
         <InputGroupAddon align="block-end" className="trellis-agent-composer-actions">
           {onStop && <InputGroupButton type="button" disabled={disabled || stopAction.pending} onClick={() => void stopAction.run(onStop, "Couldn't stop the turn. Try again.")}>Stop</InputGroupButton>}
           <InputGroupButton variant="default" type="submit" disabled={!canSendDraft}>{sendAction.pending ? "Sending…" : "Send"}</InputGroupButton>
@@ -249,9 +264,10 @@ export interface AgentChatProps extends AgentTranscriptProps {
 }
 
 /** A chat surface backed by app-owned state and server routes. */
-export function AgentChat({ agent, entries, emptyState, renderEvent, renderReply, artifactHref, inputRequests, suggestions, sendDisabled, maxMessageLength, closed, error, className, onSend, onCancel, onLoadEarlier, onClose, onRespond }: AgentChatProps) {
+export function AgentChat({ agent, entries, emptyState, renderEvent, renderReply, artifactHref, onWidgetPrompt, inputRequests, suggestions, sendDisabled, maxMessageLength, closed, error, className, onSend, onCancel, onLoadEarlier, onClose, onRespond }: AgentChatProps) {
   const titleId = useId()
   const controls = useAction()
+  const [widgetDraft, setWidgetDraft] = useState<{ prompt: string; executionId: string }>()
   const active = entries.findLast(({ output }) => output.status === "pending" || output.status === "running")
   return (
     <section className={chatClass("trellis-agent-chat", className)} aria-labelledby={titleId}>
@@ -271,7 +287,9 @@ export function AgentChat({ agent, entries, emptyState, renderEvent, renderReply
                   <Button type="button" disabled={controls.pending} onClick={() => void controls.run(onLoadEarlier, "Couldn't load earlier messages. Try again.")}>Load earlier messages</Button>
                 </MessageScroller.Item>
               )}
-              <TranscriptRows entries={entries} emptyState={emptyState} renderEvent={renderEvent} renderReply={renderReply} artifactHref={artifactHref} inScroller />
+              <TranscriptRows entries={entries} emptyState={emptyState} renderEvent={renderEvent} renderReply={renderReply} artifactHref={artifactHref}
+                onWidgetPrompt={closed || sendDisabled ? undefined : onWidgetPrompt ?? ((prompt, entry) => setWidgetDraft({ prompt, executionId: entry.id }))}
+                inScroller />
               {inputRequests?.map(({ executionId, request }) => (
                 <MessageScroller.Item key={request.id} messageId={`input:${request.id}`}>
                   <AgentInputCard request={request} disabled={closed || controls.pending} onRespond={onRespond ? (response) => onRespond(executionId, request.id, response) : undefined} />
@@ -290,6 +308,7 @@ export function AgentChat({ agent, entries, emptyState, renderEvent, renderReply
           sendDisabled={sendDisabled || Boolean(active) || controls.pending}
           maxMessageLength={maxMessageLength}
           suggestions={entries.length === 0 ? suggestions : undefined}
+          promptSuggestion={widgetDraft && entries.some(entry => entry.id === widgetDraft.executionId) ? widgetDraft : undefined}
         />
       )}
     </section>

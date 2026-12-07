@@ -268,3 +268,61 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
+.trellis-agent-widget {
+  margin: 0.5rem 0;
+  padding: 0.75rem;
+  border: 1px solid var(--trellis-agent-border, #d7dce2);
+  border-radius: 0.5rem;
+}
+
+.trellis-agent-widget figcaption {
+  font-weight: 600;
+}
+
+.trellis-agent-widget-metric {
+  margin-block: 0.5rem;
+  font-size: 1.5em;
+  font-weight: 600;
+}
+
+.trellis-agent-widget-chart {
+  display: grid;
+  gap: 0.375rem;
+  padding: 0;
+  list-style: none;
+}
+
+.trellis-agent-widget-chart li {
+  display: grid;
+  grid-template-columns: minmax(4rem, 1fr) minmax(3rem, 2fr) auto;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.trellis-agent-widget-chart meter {
+  width: 100%;
+}
+
+.trellis-agent-widget-table {
+  overflow-x: auto;
+  margin-block: 0.5rem;
+}
+
+.trellis-agent-widget-table table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+.trellis-agent-widget-table th,
+.trellis-agent-widget-table td {
+  padding: 0.25rem 0.5rem;
+  border-bottom: 1px solid var(--trellis-agent-border, #d7dce2);
+  text-align: start;
+}
+
+.trellis-agent-widget-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  margin-top: 0.5rem;
+}
