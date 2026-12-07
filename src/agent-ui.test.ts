@@ -90,6 +90,21 @@ describe("AgentTranscript restored history", () => {
     const markup = renderToStaticMarkup(createElement(AgentTranscript, { entries: [entry] }))
     expect(markup).toContain("Responded to the agent.")
   })
+
+  it("offers edit and resend only for terminal user messages", () => {
+    const message = restoredDecision("question", "answered")
+    message.id = "completed-message"
+    message.event = { id: "message", kind: "app-request", text: "Synthetic enrollment question" }
+    const pending = { ...message, id: "pending", output: { status: "running" as const } }
+    const markup = renderToStaticMarkup(createElement(AgentTranscript, {
+      entries: [restoredDecision("question", "answered"), message, pending],
+      onResubmit: vi.fn()
+    }))
+    expect(suggestionButtons(markup)).toEqual([
+      { text: "Edit message", disabled: false },
+      { text: "Resend message", disabled: false }
+    ])
+  })
 })
 
 function suggestionButtons(markup: string) {

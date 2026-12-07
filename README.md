@@ -578,6 +578,7 @@ replacement `text`. Both preserve the authorized attachments. Use a new
 idempotency key for a new resubmission and reuse that key if the same request
 fails in transit. The original execution stays in history. New entries expose
 `event.resubmission.source_execution_id` and `event.resubmission.mode`.
+Pass `onResubmit` to `AgentChat` to show edit and resend on terminal user messages.
 
 The API rejects an active source or one with unresolved input, an ambiguous
 tool effect, or an unknown runtime outcome. Use the original submit key to

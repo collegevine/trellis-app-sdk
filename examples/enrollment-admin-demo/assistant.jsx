@@ -336,6 +336,29 @@ function EnrollmentConversation({ chat, context, mcpEnabled }) {
     })
   }
 
+  function resubmit(source, input) {
+    return perform(async signal => {
+      const historyId = latest.current.historyId
+      const context = input.mode === "edit" ? readContext() : {}
+      const fingerprint = JSON.stringify([source.id, input.mode, input.text, context.termId, context.campusId])
+      if (retry.current?.fingerprint !== fingerprint) retry.current = { fingerprint, key: crypto.randomUUID() }
+      const receipt = await callApi(signal, "resubmit", { body: scope(historyId, {
+        ...input, ...context, executionId: source.id, idempotencyKey: retry.current.key
+      }) })
+      if (!current(signal, historyId)) return
+      const entry = queuedEntry(receipt.id, receipt.accepted_at, {
+        kind: "app-request",
+        text: input.text ?? source.event.text,
+        attachments: source.event.attachments,
+        enrollmentScope: input.mode === "edit" ? viewName(context) : source.event.enrollmentScope,
+        resubmission: { source_execution_id: source.id, mode: input.mode }
+      })
+      update({ entries: [...latest.current.entries.filter(({ id }) => id !== receipt.id), entry] })
+      retry.current = null
+      followTurn(signal, historyId, receipt.id)
+    })
+  }
+
   function respond(executionId, requestId, response) {
     return perform(async signal => {
       const historyId = latest.current.historyId
@@ -381,6 +404,7 @@ function EnrollmentConversation({ chat, context, mcpEnabled }) {
       closed={state.closed}
       error={state.error}
       onSend={send}
+      onResubmit={state.historyId ? resubmit : undefined}
       uploadAttachment={(file) => uploadDemoAttachment(chat.id, file, lifetime.current?.signal)}
       onCancel={cancel}
       onClose={state.historyId ? close : undefined}

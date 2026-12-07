@@ -79,7 +79,11 @@ export interface AgentTranscriptProps {
   artifactHref?: (artifact: AgentArtifactReference, entry: AgentConversationEntry) => string | undefined
   /** Prepares a widget action's prompt for the conversation that owns the saved message. */
   onWidgetPrompt?: (prompt: string, entry: AgentConversationEntry) => void
+  /** Starts a new turn from a terminal user message. */
+  onResubmit?: (entry: AgentConversationEntry, input: AgentMessageResubmission) => void | Promise<void>
 }
+
+export type AgentMessageResubmission = { mode: "resend" } | { mode: "edit"; text: string }
 
 /** Render accepted events and their saved output. */
 export function AgentTranscript(props: AgentTranscriptProps) {
@@ -91,8 +95,8 @@ export function AgentTranscript(props: AgentTranscriptProps) {
 }
 
 function TranscriptRows({
-  entries, emptyState = "Start a conversation with this agent.", renderEvent, renderReply, artifactHref, onWidgetPrompt, inScroller
-}: AgentTranscriptProps & { inScroller?: boolean }) {
+  entries, emptyState = "Start a conversation with this agent.", renderEvent, renderReply, artifactHref, onWidgetPrompt, onResubmit, inScroller, resubmitDisabled
+}: AgentTranscriptProps & { inScroller?: boolean; resubmitDisabled?: boolean }) {
   if (!entries.length) {
     return inScroller
       ? <MessageScroller.Item className="trellis-agent-empty">{emptyState}</MessageScroller.Item>
@@ -126,6 +130,10 @@ function TranscriptRows({
                   ) : null}
                 </BubbleContent>
               </Bubble>
+              {onResubmit && entry.event.kind === "app-request" &&
+                entry.output.status !== "pending" && entry.output.status !== "running" && (
+                  <MessageResubmission key={entry.id} text={text} disabled={resubmitDisabled} onResubmit={(input) => onResubmit(entry, input)} />
+                )}
             </MessageContent>
           </Message>
         )}
@@ -160,6 +168,46 @@ function TranscriptRows({
     )
     return inScroller ? <MessageScroller.Item key={entry.id} messageId={entry.id}>{turn}</MessageScroller.Item> : turn
   })
+}
+
+function MessageResubmission({ text, disabled, onResubmit }: {
+  text: string
+  disabled?: boolean
+  onResubmit: (input: AgentMessageResubmission) => void | Promise<void>
+}) {
+  const [draft, setDraft] = useState<string>()
+  const action = useAction()
+  const edited = draft?.trim()
+  const unavailable = disabled || action.pending
+
+  async function submit(input: AgentMessageResubmission) {
+    if (unavailable) return
+    if (await action.run(() => onResubmit(input), "Couldn't resubmit the message. Try again.")) setDraft(undefined)
+  }
+
+  return (
+    <>
+      {draft === undefined ? (
+        <div className="trellis-agent-turn-actions">
+          <Button variant="ghost" type="button" disabled={unavailable} onClick={() => setDraft(text)}>Edit message</Button>
+          <Button variant="ghost" type="button" disabled={unavailable} onClick={() => void submit({ mode: "resend" })}>Resend message</Button>
+        </div>
+      ) : (
+        <form className="trellis-agent-turn-edit" onSubmit={(event) => {
+          event.preventDefault()
+          if (edited && fitsMessageLimit(edited, 16_384)) void submit({ mode: "edit", text: edited })
+        }}>
+          <textarea aria-label="Edit message" value={draft} disabled={unavailable} rows={3}
+            onChange={(event) => setDraft(event.currentTarget.value)} />
+          <div className="trellis-agent-turn-actions">
+            <Button variant="ghost" type="button" disabled={unavailable} onClick={() => setDraft(undefined)}>Cancel edit</Button>
+            <Button type="submit" disabled={unavailable || !edited || !fitsMessageLimit(edited, 16_384)}>Send edit</Button>
+          </div>
+        </form>
+      )}
+      {action.error && <p className="trellis-agent-error" role="alert">{action.error}</p>}
+    </>
+  )
 }
 
 export interface AgentComposerProps {
@@ -337,7 +385,7 @@ export interface AgentChatProps extends AgentTranscriptProps {
 }
 
 /** A chat surface backed by app-owned state and server routes. */
-export function AgentChat({ agent, entries, emptyState, renderEvent, renderReply, artifactHref, onWidgetPrompt, inputRequests, suggestions, sendDisabled, maxMessageLength, closed, error, className, onSend, tiers, uploadAttachment, onCancel, onLoadEarlier, onClose, onRespond }: AgentChatProps) {
+export function AgentChat({ agent, entries, emptyState, renderEvent, renderReply, artifactHref, onWidgetPrompt, onResubmit, inputRequests, suggestions, sendDisabled, maxMessageLength, closed, error, className, onSend, tiers, uploadAttachment, onCancel, onLoadEarlier, onClose, onRespond }: AgentChatProps) {
   const titleId = useId()
   const controls = useAction()
   const [widgetDraft, setWidgetDraft] = useState<{ prompt: string; executionId: string }>()
@@ -362,6 +410,8 @@ export function AgentChat({ agent, entries, emptyState, renderEvent, renderReply
               )}
               <TranscriptRows entries={entries} emptyState={emptyState} renderEvent={renderEvent} renderReply={renderReply} artifactHref={artifactHref}
                 onWidgetPrompt={closed || sendDisabled ? undefined : onWidgetPrompt ?? ((prompt, entry) => setWidgetDraft({ prompt, executionId: entry.id }))}
+                onResubmit={closed ? undefined : onResubmit}
+                resubmitDisabled={sendDisabled || Boolean(active)}
                 inScroller />
               {inputRequests?.map(({ executionId, request }) => (
                 <MessageScroller.Item key={request.id} messageId={`input:${request.id}`}>

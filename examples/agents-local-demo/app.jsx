@@ -322,6 +322,22 @@ function respond(view, executionId, requestId, response) {
   })
 }
 
+function resubmit(view, source, input) {
+  return perform(view, async () => {
+    const fingerprint = JSON.stringify([source.id, input.mode, input.text])
+    if (view.retry?.fingerprint !== fingerprint) view.retry = { fingerprint, key: crypto.randomUUID() }
+    const receipt = await api("resubmit", { body: scoped(view, {
+      ...input, executionId: source.id, idempotencyKey: view.retry.key
+    }) })
+    const entry = queuedEntry(receipt.id, receipt.accepted_at, input.text ?? source.event.text)
+    entry.event.attachments = source.event.attachments
+    entry.event.resubmission = { source_execution_id: source.id, mode: input.mode }
+    view.entries = [entry, ...view.entries.filter(({ id }) => id !== receipt.id)]
+    view.retry = null
+    followTurn(view, receipt.id)
+  })
+}
+
 function loadEarlier(view) {
   return perform(view, async () => {
     const page = await api("history", { query: scoped(view, { before: view.nextBefore, limit: pageSize }) })
@@ -392,6 +408,7 @@ function ConversationPane({ view, selected }) {
           </div>
         )}
         onSend={(text, attachments) => submit(view, text, attachments)}
+        onResubmit={record.historyId ? (entry, input) => resubmit(view, entry, input) : undefined}
         uploadAttachment={(file) => uploadDemoAttachment(record.id, file)}
         onCancel={(executionId) => cancel(view, executionId)}
         onLoadEarlier={view.nextBefore ? () => loadEarlier(view) : undefined}

@@ -97,6 +97,14 @@
 .trellis-agent-load-earlier { text-align: center; }
 .trellis-agent-transcript { display: flex; flex-direction: column; gap: 1.1rem; }
 .trellis-agent-turn { display: grid; gap: 0.85rem; }
+.trellis-agent-turn-actions { display: flex; justify-content: end; flex-wrap: wrap; gap: 0.25rem; }
+.trellis-agent-turn-edit { display: grid; gap: 0.5rem; }
+.trellis-agent-turn-edit textarea {
+  padding: 0.5rem;
+  border: 1px solid var(--trellis-agent-border, #d7dce2);
+  border-radius: 0.375rem;
+  font: inherit;
+}
 
 .trellis-agent-scroll-to-latest {
   position: absolute;

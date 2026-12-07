@@ -15,6 +15,7 @@ import {
   getAgentExecution,
   listAgentInputRequests,
   respondToAgentInputRequest,
+  resubmitAgentExecution,
   signedCookieHeader,
   submitAgentExecution,
   uploadAgentAttachment,
@@ -201,6 +202,14 @@ export async function serveLocalAgentDemo({
       attachmentIds: input.attachmentIds,
       tier: input.tier
     })],
+    ["POST /api/resubmit", input => resubmitAgentExecution(
+      field(input, "conversationId"), field(input, "executionId"), {
+        ...selection(input),
+        mode: field(input, "mode"),
+        idempotencyKey: field(input, "idempotencyKey"),
+        ...(input.mode === "edit" && { text: prepareText(field(input, "text"), input) })
+      }
+    )],
     ["PUT /api/attachment", input => uploadAgentAttachment(field(input, "conversationId"), {
       attachmentId: field(input, "attachmentId"), filename: field(input, "filename"),
       contentType: field(input, "contentType"), bytes: input.bytes
