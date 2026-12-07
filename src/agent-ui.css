@@ -203,6 +203,15 @@
 
 .trellis-agent-composer-actions { padding: 0 0.25rem 0.25rem; }
 
+.trellis-agent-tier {
+  background: transparent;
+  color: inherit;
+  border: 1px solid var(--trellis-agent-border, #d7dce2);
+  border-radius: 0.375rem;
+  padding: 0.25rem 0.5rem;
+  font: inherit;
+}
+
 .trellis-agent-button {
   padding: 0.4rem 0.7rem;
   border: 1px solid var(--border, #dfe6e1);
@@ -227,7 +236,7 @@
 .trellis-agent-button:disabled { opacity: 0.55; cursor: default; }
 
 .trellis-agent-button:focus-visible,
-:is(.trellis-agent-composer, .trellis-agent-input-card) :is(input, textarea, button, summary):focus-visible {
+:is(.trellis-agent-composer, .trellis-agent-input-card) :is(input, textarea, select, button, summary):focus-visible {
   outline: 2px solid var(--ring, #3d7557);
   outline-offset: 2px;
 }

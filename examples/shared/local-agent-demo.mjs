@@ -198,7 +198,8 @@ export async function serveLocalAgentDemo({
     ["POST /api/submit", input => submitAgentExecution(field(input, "conversationId"), {
       text: prepareText(field(input, "text"), input),
       idempotencyKey: field(input, "idempotencyKey"),
-      attachmentIds: input.attachmentIds
+      attachmentIds: input.attachmentIds,
+      tier: input.tier
     })],
     ["PUT /api/attachment", input => uploadAgentAttachment(field(input, "conversationId"), {
       attachmentId: field(input, "attachmentId"), filename: field(input, "filename"),

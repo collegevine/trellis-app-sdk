@@ -98,6 +98,14 @@ describe("agent executions", () => {
     })
   })
 
+  it("sends the selected deployment tier on the same conversation", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(202, { data: { id: EXECUTION_ID } }))
+    await withSession(() => submitAgentExecution(CONVERSATION_ID, { ...EXECUTION_INPUT, tier: "cv-high" }))
+    expectRequest(`${CONVERSATION_PATH}/executions`, "POST", {
+      input: { text: EXECUTION_INPUT.text, tier: "cv-high" }
+    })
+  })
+
   it("rejects duplicate references before submitting a turn", async () => {
     await expect(withSession(() => submitAgentExecution(CONVERSATION_ID, {
       ...EXECUTION_INPUT, attachmentIds: [ATTACHMENT_ID, ATTACHMENT_ID]

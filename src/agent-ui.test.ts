@@ -154,3 +154,14 @@ describe("AgentComposer Unicode limits", () => {
     ])
   })
 })
+
+it("offers the deployment's tiers and keeps the default selectable", () => {
+  const markup = renderToStaticMarkup(createElement(AgentComposer, {
+    onSend: vi.fn(),
+    tiers: [{ value: "cv-high", label: "Advanced" }]
+  }))
+  expect(markup).toContain('aria-label="Model tier"')
+  expect(markup).toContain('value="" selected="">Default')
+  expect(markup).toContain('value="cv-high">Advanced')
+  expect(markup).not.toContain('value="cv-low"')
+})

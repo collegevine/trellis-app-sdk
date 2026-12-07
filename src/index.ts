@@ -81,6 +81,7 @@ export type {
   AgentExecutionReceipt,
   AgentExecutionResubmission,
   AgentExecutionStatus,
+  AgentExecutionTier,
   AgentHistorySelection,
   AgentInputKind,
   AgentInputRequest,

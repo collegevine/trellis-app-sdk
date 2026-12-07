@@ -16,6 +16,8 @@ const MAX_ARTIFACT_BYTES = 10 * 1024 * 1024
 const ATTACHMENT_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 const ARTIFACT_ATTACHMENT = /^attachment; filename\*?=[ -~]+$/
 
+export type AgentExecutionTier = "cv-low" | "cv-mid" | "cv-high"
+
 /** Text, attachment references, and the caller's idempotency key for one agent turn. */
 export interface SubmitAgentExecutionInput {
   /** Nonblank text, up to 16,384 characters. */
@@ -24,6 +26,8 @@ export interface SubmitAgentExecutionInput {
   idempotencyKey: string
   /** Up to five IDs from uploadAgentAttachment, in the same conversation. */
   attachmentIds?: readonly string[]
+  /** An enabled deployment tier. Omit it to use the deployment default. */
+  tier?: AgentExecutionTier
 }
 
 export interface AgentAttachmentReference {
@@ -226,7 +230,7 @@ export interface AgentConversationHistory {
  */
 export async function submitAgentExecution(
   conversationId: string,
-  { text, idempotencyKey, attachmentIds }: SubmitAgentExecutionInput
+  { text, idempotencyKey, attachmentIds, tier }: SubmitAgentExecutionInput
 ): Promise<AgentExecutionReceipt> {
   requireAuthenticatedMode(OPERATION)
   validateIdempotencyKey(idempotencyKey)
@@ -236,7 +240,11 @@ export async function submitAgentExecution(
     }
     attachmentIds.forEach(validateAttachmentId)
   }
-  const input = attachmentIds?.length ? { text, attachment_ids: attachmentIds } : { text }
+  const input = {
+    text,
+    ...(attachmentIds?.length && { attachment_ids: attachmentIds }),
+    ...(tier !== undefined && { tier })
+  }
   return request<AgentExecutionReceipt>(`${conversationPath(conversationId)}/executions`, {
     method: "POST", body: { input }, idempotencyKey
   })
