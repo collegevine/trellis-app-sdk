@@ -117,7 +117,7 @@ describe("agent execution event decoding", () => {
     }
     const approval = {
       id: "approval-id", kind: "tool_approval", status: "pending",
-      tool_approval: { tool_name: "read", arguments: { parameters: ["North", true] } }
+      tool_approval: { tool_name: "read", arguments: { parameters: ["North", true] }, confirmation_required: true }
     }
     const text = [
       `id: c1-0.d1\nevent: user_input_request\ndata: ${JSON.stringify(question)}\n\n`,

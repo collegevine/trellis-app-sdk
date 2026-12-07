@@ -192,9 +192,17 @@ function pendingRequest(data: Record<string, unknown>): AgentInputRequest & { st
     if (kind === "question" && isRecord(question) && Array.isArray(question.questions) && question.questions.every(isQuestion)) {
       return { id, status, kind, question: { questions: question.questions } }
     }
-    if (kind === "tool_approval" && isRecord(tool) && typeof tool.tool_name === "string" && isRecord(tool.arguments)) {
+    if (kind === "tool_approval" && isRecord(tool) && typeof tool.tool_name === "string" && isRecord(tool.arguments) &&
+        (tool.confirmation_required === undefined || typeof tool.confirmation_required === "boolean")) {
       // Nested values came from JSON.parse, so the object contains only JSON values.
-      return { id, status, kind, tool_approval: { tool_name: tool.tool_name, arguments: tool.arguments as Record<string, JsonValue> } }
+      return {
+        id, status, kind,
+        tool_approval: {
+          tool_name: tool.tool_name,
+          arguments: tool.arguments as Record<string, JsonValue>,
+          ...(tool.confirmation_required !== undefined && { confirmation_required: tool.confirmation_required })
+        }
+      }
     }
   }
   throw new AgentExecutionStreamProtocolError()
