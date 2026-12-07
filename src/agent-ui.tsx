@@ -10,6 +10,7 @@ import {
 } from "./agent-elements.js"
 import { AgentInputCard, toolEffectText } from "./agent-ui-input.js"
 import { AgentWidgetFigure } from "./agent-widget.js"
+import { AGENT_ATTACHMENT_ACCEPT, attachmentContentType, MAX_INPUT_ATTACHMENT_BYTES, MAX_TURN_ATTACHMENTS } from "./agent-attachments.js"
 
 export { AgentInputCard } from "./agent-ui-input.js"
 export type { AgentInputCardProps } from "./agent-ui-input.js"
@@ -220,16 +221,24 @@ export function AgentComposer({ onSend, uploadAttachment, onStop, suggestions, d
   }
 
   function attach(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.currentTarget.files?.[0]
+    const files = Array.from(event.currentTarget.files ?? [])
     event.currentTarget.value = ""
-    if (!file || !uploadAttachment || blocked || attachments.length >= 4) return
-    const totalBytes = attachments.reduce((sum, item) => sum + item.size_bytes, file.size)
-    const invalidSize = file.size === 0 || file.size > 4 * 1024 * 1024 || totalBytes > 8 * 1024 * 1024
+    if (!files.length || !uploadAttachment || blocked) return
+    const totalBytes = files.reduce((sum, file) => sum + file.size, attachments.reduce((sum, file) => sum + file.size_bytes, 0))
+    const typedFiles = files.map((file) => ({ file, contentType: attachmentContentType(file.name) }))
+    const sizeError = attachments.length + files.length > MAX_TURN_ATTACHMENTS ||
+      totalBytes > MAX_INPUT_ATTACHMENT_BYTES || files.some((file) => file.size === 0)
+    const formatError = typedFiles.some(({ contentType }) => !contentType)
+    const errorMessage = sizeError ? "Choose up to five nonempty files totaling 10 MiB or less."
+      : formatError ? "Choose a supported document, image, text file, or archive." : "Couldn't attach the files. Try again."
     void uploadAction.run(async () => {
-      if (invalidSize) throw new Error("Invalid attachment size")
-      const attachment = await uploadAttachment(file)
-      setAttachments((previous) => [...previous, attachment])
-    }, invalidSize ? "Use nonempty files up to 4 MiB each and 8 MiB per message." : "Couldn't attach the file. Try again.")
+      if (sizeError || formatError) throw new Error(errorMessage)
+      for (const { file, contentType } of typedFiles) {
+        const canonicalFile = file.type === contentType ? file : new File([file], file.name, { type: contentType, lastModified: file.lastModified })
+        const attachment = await uploadAttachment(canonicalFile)
+        setAttachments((previous) => [...previous, attachment])
+      }
+    }, errorMessage)
   }
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -258,9 +267,8 @@ export function AgentComposer({ onSend, uploadAttachment, onStop, suggestions, d
         <InputGroupAddon align="block-end" className="trellis-agent-composer-actions">
           {uploadAttachment && (
             <>
-              <input ref={inputUpload} type="file" hidden
-                accept=".pdf,.jpg,.jpeg,.png,.gif,.webp,.txt,.csv,.json" onChange={attach} />
-              <InputGroupButton type="button" disabled={blocked || attachments.length >= 4} onClick={() => inputUpload.current?.click()}>
+              <input ref={inputUpload} type="file" multiple hidden accept={AGENT_ATTACHMENT_ACCEPT} onChange={attach} />
+              <InputGroupButton type="button" disabled={blocked || attachments.length >= MAX_TURN_ATTACHMENTS} onClick={() => inputUpload.current?.click()}>
                 {uploadAction.pending ? "Attaching…" : "Attach file"}
               </InputGroupButton>
             </>

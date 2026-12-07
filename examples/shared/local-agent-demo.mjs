@@ -25,7 +25,7 @@ import { runWithRequest } from "../../dist/context.js"
 
 const SYNTHETIC_SCHOOL = "20000000-0000-4000-8000-000000000007"
 const MAX_BODY_BYTES = 128 * 1024
-const MAX_ATTACHMENT_BYTES = 4 * 1024 * 1024
+const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 const SESSION_SECONDS = 300
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"])
 

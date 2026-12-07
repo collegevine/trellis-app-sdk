@@ -8,12 +8,11 @@ import {
   TrellisAppApiError
 } from "./http.js"
 import { parseAgentExecutionStreamGrant, type AgentExecutionStreamGrant } from "./agent-stream.js"
+import { MAX_INPUT_ATTACHMENT_BYTES, MAX_TURN_ATTACHMENTS } from "./agent-attachments.js"
 import type { JsonValue } from "./ontology.js"
 
 const OPERATION = "Agent conversations"
 const MAX_ARTIFACT_BYTES = 10 * 1024 * 1024
-const MAX_INPUT_ATTACHMENT_BYTES = 4 * 1024 * 1024
-const MAX_TURN_ATTACHMENTS = 4
 const ATTACHMENT_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 const ARTIFACT_ATTACHMENT = /^attachment; filename\*?=[ -~]+$/
 
@@ -23,7 +22,7 @@ export interface SubmitAgentExecutionInput {
   text: string
   /** 1–128 visible ASCII characters. Reuse the key only for the same turn. */
   idempotencyKey: string
-  /** Up to four IDs from uploadAgentAttachment, in the same conversation. */
+  /** Up to five IDs from uploadAgentAttachment, in the same conversation. */
   attachmentIds?: readonly string[]
 }
 
@@ -39,7 +38,7 @@ export interface UploadAgentAttachmentInput {
   attachmentId: string
   filename: string
   contentType: string
-  /** Raw attachment bytes, capped at 4 MiB. */
+  /** Raw attachment bytes, capped at 10 MiB. */
   bytes: Uint8Array
 }
 
@@ -223,7 +222,7 @@ export interface AgentConversationHistory {
  * or read the saved result with {@link getAgentExecution}.
  * On HTTP 429, `TrellisAppApiError.retryAfter` carries the API's retry hint when present.
  * Retry the same text and ordered attachment IDs using the same key. A different
- * turn needs a different key. Uploaded attachments total at most 8 MiB per turn.
+ * turn needs a different key. Uploaded attachments total at most 10 MiB per turn.
  */
 export async function submitAgentExecution(
   conversationId: string,
@@ -233,7 +232,7 @@ export async function submitAgentExecution(
   validateIdempotencyKey(idempotencyKey)
   if (attachmentIds) {
     if (attachmentIds.length > MAX_TURN_ATTACHMENTS || new Set(attachmentIds).size !== attachmentIds.length) {
-      throw new TrellisAppApiError("A turn requires at most four unique attachment IDs", 400, { error: "invalid_request" })
+      throw new TrellisAppApiError("A turn requires at most five unique attachment IDs", 400, { error: "invalid_request" })
     }
     attachmentIds.forEach(validateAttachmentId)
   }
@@ -254,7 +253,7 @@ export async function uploadAgentAttachment(
   requireAuthenticatedMode(OPERATION)
   validateAttachmentId(attachmentId)
   if (bytes.byteLength === 0 || bytes.byteLength > MAX_INPUT_ATTACHMENT_BYTES) {
-    throw new TrellisAppApiError("An agent attachment must contain at most 4 MiB", 400, { error: "invalid_request" })
+    throw new TrellisAppApiError("An agent attachment must contain between 1 byte and 10 MiB", 400, { error: "invalid_request" })
   }
   const query = queryString({ filename, content_type: contentType })
   const path = `${conversationPath(conversationId)}/attachments/${attachmentId}${query}`

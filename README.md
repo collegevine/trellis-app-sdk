@@ -558,10 +558,10 @@ await submitAgentExecution(conversationId, {
 })
 ```
 
-A file can be up to 4 MiB. A turn accepts up to four files totaling 8 MiB.
-The agent revision must allow `Read` in its tool policy so the Harness can
-read the admitted files. Conversation history includes attachment names and
-media types.
+A turn accepts up to five files totaling 10 MiB. The composer supports photos,
+PDFs, Word documents, spreadsheets, archives, and Unicode text or source files.
+The agent revision must allow `mcp__attachments__read_attachment` to read
+admitted files. Conversation history includes attachment names and media types.
 
 Keep the conversation ID for the chat and use a new idempotency key of 1–128
 visible ASCII characters for each turn. Retry the same text with the same key.
