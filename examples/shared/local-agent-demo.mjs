@@ -57,6 +57,9 @@ async function readFixture() {
   if (!path) throw new Error("Set AGENTS_DEMO_FIXTURE to the local pilot fixture-public.json.")
 
   const fixture = JSON.parse(await readFile(path, "utf8"))
+  if (typeof fixture.mcp_enabled !== "boolean") {
+    throw new Error("The local fixture must declare whether MCP is enabled.")
+  }
   const rails = new URL(fixture.rails_base_url)
   if (fixture.school_id !== SYNTHETIC_SCHOOL || rails.protocol !== "http:" ||
       !LOOPBACK_HOSTS.has(rails.hostname) || rails.pathname !== "/" ||
@@ -75,7 +78,7 @@ async function readFixture() {
     throw new Error("The local fixture needs operator and deployment credentials.")
   }
   return {
-    rails, streamOrigin: streamOrigin.origin, mcpEnabled: fixture.mcp_enabled !== false,
+    rails, streamOrigin: streamOrigin.origin, mcpEnabled: fixture.mcp_enabled,
     operatorBearer: credentials.operator_bearer, deploymentSecret: credentials.deployment_secret
   }
 }

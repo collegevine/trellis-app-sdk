@@ -17,11 +17,12 @@ const uuidPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
 const loopbackHosts = new Set(["127.0.0.1", "localhost", "[::1]"])
 
 const usage = `Usage: node examples/shared/provision-admin-agent.mjs \
---tenant-id TENANT --agent-id UUID --revision-id UUID [--url URL] [--model MODEL] [--core]
+--tenant-id TENANT --agent-id UUID --revision-id UUID [--url URL] [--model MODEL] [--core] [--artifacts]
 
 Set ADMIN_DEMO_ORCHESTRATOR_MANAGEMENT_TOKEN to the local catalog credential.
 The IDs must match the shared synthetic Rails app's agent and revision binding.
-Use --core for the enrollment dataset and typed questions without MCP bindings.`
+Use --core for the enrollment dataset and typed questions without MCP bindings.
+Use --artifacts to enable files and artifact publication in the synthetic sandbox.`
 
 function connectorInstructions() {
   return [
@@ -64,6 +65,28 @@ function requireId(value, flag) {
   return value.toLowerCase()
 }
 
+async function revisionToolPolicy(servers, artifacts) {
+  const policy = { AskUserQuestion: "approval_required" }
+  if (artifacts) {
+    policy.Write = "auto_run"
+    policy.mcp__artifacts__show_artifact = "auto_run"
+  }
+  if (Object.keys(servers).length) {
+    const registry = JSON.parse(await readFile(new URL("./admin-agent-mcp-registry.json", import.meta.url), "utf8"))
+    for (const [alias, reference] of Object.entries(servers)) {
+      const entry = registry[reference]
+      if (!Array.isArray(entry?.allowed_tools)) throw new Error(`Missing demo read tools for ${alias}`)
+      for (const tool of entry.allowed_tools) policy[`mcp__${alias}__${tool}`] = "auto_run"
+    }
+  }
+  return policy
+}
+
+function entriesMatch(stored, requested) {
+  return stored && Object.keys(stored).length === Object.keys(requested).length &&
+    Object.entries(requested).every(([key, value]) => stored[key] === value)
+}
+
 function catalogUrl(value) {
   const url = new URL(value)
   if (!loopbackHosts.has(url.hostname) || !["http:", "https:"].includes(url.protocol) ||
@@ -96,6 +119,7 @@ async function main() {
   const { values } = parseArgs({ options: {
     help: { type: "boolean", short: "h" },
     core: { type: "boolean", default: false },
+    artifacts: { type: "boolean", default: false },
     "tenant-id": { type: "string" },
     "agent-id": { type: "string" },
     "revision-id": { type: "string" },
@@ -120,6 +144,7 @@ async function main() {
   const data = JSON.parse(await readFile(new URL("../enrollment-admin-demo/enrollment-data.json", import.meta.url), "utf8"))
   const prompt = adminPrompt(data, values.core)
   const servers = values.core ? {} : mcpServers
+  const toolPolicy = await revisionToolPolicy(servers, values.artifacts)
   const headers = {
     Authorization: `Bearer ${token}`,
     "Content-Type": "application/json",
@@ -130,13 +155,14 @@ async function main() {
   if (agent.id !== agentId || agent.tenant_id !== tenantId || agent.name !== agentName) {
     throw new Error("The Orchestrator returned an unexpected admin agent")
   }
-  await catalogRequest(revisionUrl, headers, { model, system_prompt: prompt, mcp_servers: servers })
+  await catalogRequest(revisionUrl, headers, {
+    model, system_prompt: prompt, mcp_servers: servers, tool_policy: toolPolicy
+  })
   const revision = await catalogRequest(revisionUrl, headers)
   const storedServers = revision.mcp_servers ?? {}
   if (revision.id !== revisionId || revision.tenant_id !== tenantId || revision.agent_id !== agentId ||
       revision.model !== model || revision.system_prompt !== prompt ||
-      Object.keys(storedServers).length !== Object.keys(servers).length ||
-      Object.entries(servers).some(([alias, ref]) => storedServers[alias] !== ref)) {
+      !entriesMatch(storedServers, servers) || !entriesMatch(revision.tool_policy, toolPolicy)) {
     throw new Error("The stored admin agent revision does not match the requested configuration")
   }
   console.log(`Admin agent ${agentId}, revision ${revisionId}, is ready for tenant ${tenantId} with ${model}.`)

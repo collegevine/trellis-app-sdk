@@ -20,7 +20,9 @@ five `rails_admin` entries, keyed by their aliases `trellis`, `tinybird`,
 the synthetic Rails instance. Give the fixture operator school-focus access
 and enable the fixture connector credentials and Databricks reader.
 
-The Docker Harness needs the local TLS CA and the following
+Configure Rails `TRELLIS_V2_MCP_READ_SCOPE` and Trellis Tools
+`MCP_V2_READ_SCOPE` as `ontology:query:read`. The Docker Harness needs
+the local TLS CA and the following
 `V2_PROTECTED_MCP` configuration. The router sends the exchange to synthetic
 Rails and the tool call to local Trellis Tools.
 
@@ -35,7 +37,10 @@ Rails and the tool call to local Trellis Tools.
 
 Bind the Rails fixture to a new agent and revision ID. Set
 `ADMIN_DEMO_ORCHESTRATOR_MANAGEMENT_TOKEN` to the local catalog credential,
-then register those IDs. The provisioner verifies the stored revision.
+then register those IDs. The provisioner verifies the stored revision and
+its exact tool policy. It allows the configured MCP reads and typed questions.
+Use `--artifacts` only for the isolated synthetic fixture that exercises file
+publication from the sandbox.
 
 ```sh
 node examples/shared/provision-admin-agent.mjs \
@@ -46,7 +51,7 @@ node examples/shared/provision-admin-agent.mjs \
 Both demos can use the same synthetic agent revision. Each browser origin
 must match the canonical origin configured by its Rails fixture. If you run
 both demos on their default ports at once, use a Rails fixture and manifest
-for each origin. The matching operator and deployment credentials stay
+for each origin. Each manifest declares `mcp_enabled` as a boolean. The matching operator and deployment credentials stay
 beside the public manifest outside this repository. To enable direct browser
 streams locally, configure Orchestrator's `V2_BROWSER_STREAM_PUBLIC_URL`
 with its loopback base URL (including `/orchestrator` if configured) and

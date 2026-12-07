@@ -118,7 +118,7 @@ function EnrollmentAssistant() {
     document.addEventListener("enrollment:context", update)
     setContext(readContext())
     void callApi(controller.signal, "health").then(({ mcp_enabled }) => {
-      if (!controller.signal.aborted) setMcpEnabled(mcp_enabled !== false)
+      if (!controller.signal.aborted) setMcpEnabled(mcp_enabled === true)
     }).catch(() => {})
     return () => {
       controller.abort()

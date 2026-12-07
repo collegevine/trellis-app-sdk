@@ -459,6 +459,6 @@ else newConversation()
 
 void api("health").then(({ ok, mcp_enabled }) => {
   ready = Boolean(ok)
-  mcpEnabled = mcp_enabled !== false
+  mcpEnabled = mcp_enabled === true
   render()
 }).catch(() => {})
