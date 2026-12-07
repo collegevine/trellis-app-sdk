@@ -2,8 +2,8 @@
 
 import { MessageScroller } from "@shadcn/react/message-scroller"
 import { useEffect, useId, useRef, useState } from "react"
-import type { FormEvent, KeyboardEvent, ReactNode } from "react"
-import type { AgentArtifactReference, AgentConversationEntry, AgentExecutionStatus, AgentInputDecision, AgentInputRequest, AgentInputResponse } from "./agents.js"
+import type { ChangeEvent, FormEvent, KeyboardEvent, ReactNode } from "react"
+import type { AgentArtifactReference, AgentAttachmentReference, AgentConversationEntry, AgentExecutionStatus, AgentInputDecision, AgentInputRequest, AgentInputResponse } from "./agents.js"
 import {
   Bubble, BubbleContent, Button, InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea,
   Message, MessageContent
@@ -118,6 +118,11 @@ function TranscriptRows({
                       {effect && <p>{toolEffectText[effect.status]}</p>}
                     </>
                   )}
+                  {entry.event.attachments?.length ? (
+                    <ul className="trellis-agent-input-files" aria-label="Attached files">
+                      {entry.event.attachments.map((file) => <li key={file.id}>{file.name}</li>)}
+                    </ul>
+                  ) : null}
                 </BubbleContent>
               </Bubble>
             </MessageContent>
@@ -157,7 +162,9 @@ function TranscriptRows({
 }
 
 export interface AgentComposerProps {
-  onSend: (text: string) => void | Promise<void>
+  onSend: (text: string, attachments?: readonly AgentAttachmentReference[]) => void | Promise<void>
+  /** Provide an authenticated app upload. It must return a file scoped to this conversation. */
+  uploadAttachment?: (file: File) => Promise<AgentAttachmentReference>
   onStop?: () => void | Promise<void>
   suggestions?: readonly string[]
   disabled?: boolean
@@ -179,10 +186,13 @@ function fitsMessageLimit(text: string, limit: number) {
 }
 
 /** A text composer with explicit send and optional stop controls. */
-export function AgentComposer({ onSend, onStop, suggestions, disabled, sendDisabled, maxMessageLength = 16_384, placeholder = "Ask the agent…", promptSuggestion }: AgentComposerProps) {
+export function AgentComposer({ onSend, uploadAttachment, onStop, suggestions, disabled, sendDisabled, maxMessageLength = 16_384, placeholder = "Ask the agent…", promptSuggestion }: AgentComposerProps) {
   const labelId = useId()
   const limitId = `${labelId}-limit`
   const [draft, setDraft] = useState("")
+  const [attachments, setAttachments] = useState<AgentAttachmentReference[]>([])
+  const inputUpload = useRef<HTMLInputElement>(null)
+  const uploadAction = useAction()
   const composerRef = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
     if (!promptSuggestion) return
@@ -191,7 +201,7 @@ export function AgentComposer({ onSend, onStop, suggestions, disabled, sendDisab
   }, [promptSuggestion])
   const sendAction = useAction()
   const stopAction = useAction()
-  const blocked = disabled || sendDisabled || sendAction.pending
+  const blocked = disabled || sendDisabled || sendAction.pending || uploadAction.pending
   const draftText = draft.trim()
   const overLimit = !fitsMessageLimit(draftText, maxMessageLength)
   const canSendDraft = !blocked && draftText.length > 0 && !overLimit
@@ -199,9 +209,27 @@ export function AgentComposer({ onSend, onStop, suggestions, disabled, sendDisab
   async function send(text: string) {
     const submitted = text.trim()
     if (blocked || !submitted || !fitsMessageLimit(submitted, maxMessageLength)) return
-    if (await sendAction.run(() => onSend(submitted), "Couldn't send the message. Try again.")) {
+    const sent = await sendAction.run(
+      () => attachments.length ? onSend(submitted, attachments) : onSend(submitted),
+      "Couldn't send the message. Try again."
+    )
+    if (sent) {
       setDraft((value) => value === text ? "" : value)
+      setAttachments([])
     }
+  }
+
+  function attach(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0]
+    event.currentTarget.value = ""
+    if (!file || !uploadAttachment || blocked || attachments.length >= 4) return
+    const totalBytes = attachments.reduce((sum, item) => sum + item.size_bytes, file.size)
+    const invalidSize = file.size === 0 || file.size > 4 * 1024 * 1024 || totalBytes > 8 * 1024 * 1024
+    void uploadAction.run(async () => {
+      if (invalidSize) throw new Error("Invalid attachment size")
+      const attachment = await uploadAttachment(file)
+      setAttachments((previous) => [...previous, attachment])
+    }, invalidSize ? "Use nonempty files up to 4 MiB each and 8 MiB per message." : "Couldn't attach the file. Try again.")
   }
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -228,12 +256,32 @@ export function AgentComposer({ onSend, onStop, suggestions, disabled, sendDisab
       <InputGroup className="trellis-agent-prompt">
         <InputGroupTextarea ref={composerRef} id={labelId} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={handleKey} placeholder={placeholder} disabled={disabled} rows={2} aria-invalid={overLimit || undefined} aria-describedby={overLimit ? limitId : undefined} />
         <InputGroupAddon align="block-end" className="trellis-agent-composer-actions">
+          {uploadAttachment && (
+            <>
+              <input ref={inputUpload} type="file" hidden
+                accept=".pdf,.jpg,.jpeg,.png,.gif,.webp,.txt,.csv,.json" onChange={attach} />
+              <InputGroupButton type="button" disabled={blocked || attachments.length >= 4} onClick={() => inputUpload.current?.click()}>
+                {uploadAction.pending ? "Attaching…" : "Attach file"}
+              </InputGroupButton>
+            </>
+          )}
           {onStop && <InputGroupButton type="button" disabled={disabled || stopAction.pending} onClick={() => void stopAction.run(onStop, "Couldn't stop the turn. Try again.")}>Stop</InputGroupButton>}
           <InputGroupButton variant="default" type="submit" disabled={!canSendDraft}>{sendAction.pending ? "Sending…" : "Send"}</InputGroupButton>
         </InputGroupAddon>
       </InputGroup>
+      {attachments.length > 0 && (
+        <ul className="trellis-agent-input-files" aria-label="Files ready to send">
+          {attachments.map((file) => (
+            <li key={file.id}>
+              {file.name} <Button type="button" disabled={blocked}
+                onClick={() => setAttachments((previous) => previous.filter((item) => item.id !== file.id))}
+                aria-label={`Remove ${file.name}`}>Remove</Button>
+            </li>
+          ))}
+        </ul>
+      )}
       {overLimit && <p id={limitId} className="trellis-agent-error" role="status">Message must be at most {maxMessageLength} characters.</p>}
-      {(sendAction.error || stopAction.error) && <p className="trellis-agent-error" role="alert">{sendAction.error || stopAction.error}</p>}
+      {(sendAction.error || stopAction.error || uploadAction.error) && <p className="trellis-agent-error" role="alert">{sendAction.error || stopAction.error || uploadAction.error}</p>}
     </form>
   )
 }
@@ -245,7 +293,9 @@ export interface AgentChatInputRequest {
 
 export interface AgentChatProps extends AgentTranscriptProps {
   agent: AgentSummary
-  onSend: (text: string) => void | Promise<void>
+  onSend: (text: string, attachments?: readonly AgentAttachmentReference[]) => void | Promise<void>
+  /** Provide an authenticated app upload. It must return a file scoped to this conversation. */
+  uploadAttachment?: (file: File) => Promise<AgentAttachmentReference>
   onCancel?: (executionId: string) => void | Promise<void>
   /** Supply when the app has an older history cursor. */
   onLoadEarlier?: () => void | Promise<void>
@@ -264,7 +314,7 @@ export interface AgentChatProps extends AgentTranscriptProps {
 }
 
 /** A chat surface backed by app-owned state and server routes. */
-export function AgentChat({ agent, entries, emptyState, renderEvent, renderReply, artifactHref, onWidgetPrompt, inputRequests, suggestions, sendDisabled, maxMessageLength, closed, error, className, onSend, onCancel, onLoadEarlier, onClose, onRespond }: AgentChatProps) {
+export function AgentChat({ agent, entries, emptyState, renderEvent, renderReply, artifactHref, onWidgetPrompt, inputRequests, suggestions, sendDisabled, maxMessageLength, closed, error, className, onSend, uploadAttachment, onCancel, onLoadEarlier, onClose, onRespond }: AgentChatProps) {
   const titleId = useId()
   const controls = useAction()
   const [widgetDraft, setWidgetDraft] = useState<{ prompt: string; executionId: string }>()
@@ -304,6 +354,7 @@ export function AgentChat({ agent, entries, emptyState, renderEvent, renderReply
       {closed ? <p className="trellis-agent-closed" role="status">Conversation closed.</p> : (
         <AgentComposer
           onSend={onSend}
+          uploadAttachment={uploadAttachment}
           onStop={active && onCancel ? () => onCancel(active.id) : undefined}
           sendDisabled={sendDisabled || Boolean(active) || controls.pending}
           maxMessageLength={maxMessageLength}

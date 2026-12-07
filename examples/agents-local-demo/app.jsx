@@ -1,5 +1,6 @@
 import { createRoot } from "react-dom/client"
 import { AgentChat } from "@collegevine/trellis-app-sdk/agent-ui"
+import { uploadDemoAttachment } from "../shared/agent-input-attachment.mjs"
 import { followAgentExecution, keepStreamingOutput } from "../shared/agent-execution-stream.mjs"
 
 const localKey = "trellis-admin-demo-conversations-v2"
@@ -270,15 +271,18 @@ function queuedEntry(id, acceptedAt, text, kind = "app-request") {
   }
 }
 
-async function submit(view, text) {
+async function submit(view, text, attachments = []) {
   if (!text || view.record.closed || !view.historyLoaded || activeEntry(view)) {
     throw new Error("This conversation can't accept a message right now.")
   }
   await perform(view, async () => {
-    if (view.retry?.text !== text) view.retry = { text, key: crypto.randomUUID() }
+    const attachmentIds = attachments.map(({ id }) => id)
+    const fingerprint = JSON.stringify([text, attachmentIds])
+    if (view.retry?.fingerprint !== fingerprint) view.retry = { fingerprint, key: crypto.randomUUID() }
     const receipt = await api("submit", { body: {
       conversationId: view.record.id,
       text,
+      attachmentIds,
       idempotencyKey: view.retry.key
     } })
     if (view.record.historyId && view.record.historyId !== receipt.history_id) {
@@ -289,8 +293,10 @@ async function submit(view, text) {
       view.paged = false
     }
     view.record.historyId = receipt.history_id
+    const entry = queuedEntry(receipt.id, receipt.accepted_at, text)
+    if (attachments.length > 0) entry.event.attachments = attachments
     view.entries = [
-      queuedEntry(receipt.id, receipt.accepted_at, text),
+      entry,
       ...view.entries.filter(({ id }) => id !== receipt.id)
     ]
     if (view.record.title === "New conversation") view.record.title = createTitle(text)
@@ -368,6 +374,7 @@ function ConversationPane({ view, selected }) {
         </div>
       )}
       <AgentChat
+        key={record.id}
         agent={agent}
         entries={view.entries.toReversed()}
         inputRequests={view.requests}
@@ -384,7 +391,8 @@ function ConversationPane({ view, selected }) {
               : "Answer an agent question or compare enrollment across campuses."}</p>
           </div>
         )}
-        onSend={(text) => submit(view, text)}
+        onSend={(text, attachments) => submit(view, text, attachments)}
+        uploadAttachment={(file) => uploadDemoAttachment(record.id, file)}
         onCancel={(executionId) => cancel(view, executionId)}
         onLoadEarlier={view.nextBefore ? () => loadEarlier(view) : undefined}
         onClose={record.historyId ? () => close(view) : undefined}

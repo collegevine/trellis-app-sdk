@@ -17,6 +17,7 @@ import {
   respondToAgentInputRequest,
   signedCookieHeader,
   submitAgentExecution,
+  uploadAgentAttachment,
   TrellisAppApiError
 } from "@collegevine/trellis-app-sdk"
 import { SESSION_COOKIE } from "../../dist/auth/cookies.js"
@@ -24,6 +25,7 @@ import { runWithRequest } from "../../dist/context.js"
 
 const SYNTHETIC_SCHOOL = "20000000-0000-4000-8000-000000000007"
 const MAX_BODY_BYTES = 128 * 1024
+const MAX_ATTACHMENT_BYTES = 4 * 1024 * 1024
 const SESSION_SECONDS = 300
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"])
 
@@ -114,23 +116,28 @@ async function readBody(req) {
   if (req.headers["content-type"]?.split(";")[0].trim().toLowerCase() !== "application/json") {
     throw new DemoError(415, "invalid_content_type", "Use application/json.")
   }
+  const bytes = await readBodyBytes(req, MAX_BODY_BYTES)
+  let body
+  try {
+    body = JSON.parse(bytes.toString("utf8"))
+  } catch {
+    throw new DemoError(400, "invalid_request", "The request body is invalid JSON.")
+  }
+  return object(body)
+}
+
+async function readBodyBytes(req, limit) {
   const chunks = []
   let size = 0
   for await (const chunk of req.iterator({ destroyOnReturn: false })) {
     size += chunk.length
-    if (size > MAX_BODY_BYTES) {
+    if (size > limit) {
       req.resume()
       throw new DemoError(413, "body_too_large", "This request is too large.")
     }
     chunks.push(chunk)
   }
-  let body
-  try {
-    body = JSON.parse(Buffer.concat(chunks).toString("utf8"))
-  } catch {
-    throw new DemoError(400, "invalid_request", "The request body is invalid JSON.")
-  }
-  return object(body)
+  return Buffer.concat(chunks)
 }
 
 function json(res, status, body) {
@@ -190,7 +197,12 @@ export async function serveLocalAgentDemo({
     ["GET /api/health", probeRails],
     ["POST /api/submit", input => submitAgentExecution(field(input, "conversationId"), {
       text: prepareText(field(input, "text"), input),
-      idempotencyKey: field(input, "idempotencyKey")
+      idempotencyKey: field(input, "idempotencyKey"),
+      attachmentIds: input.attachmentIds
+    })],
+    ["PUT /api/attachment", input => uploadAgentAttachment(field(input, "conversationId"), {
+      attachmentId: field(input, "attachmentId"), filename: field(input, "filename"),
+      contentType: field(input, "contentType"), bytes: input.bytes
     })],
     ["GET /api/execution", input => getAgentExecution(
       field(input, "conversationId"), field(input, "executionId"), selection(input)
@@ -286,6 +298,12 @@ export async function serveLocalAgentDemo({
       const call = api.get(`${req.method} ${url.pathname}`)
       if (!call) throw new DemoError(404, "not_found", "This page or route does not exist.")
       const input = req.method === "POST" ? await readBody(req) : Object.fromEntries(url.searchParams)
+      if (req.method === "PUT" && url.pathname === "/api/attachment") {
+        if (req.headers["content-type"] !== "application/octet-stream") {
+          throw new DemoError(415, "invalid_content_type", "Use application/octet-stream.")
+        }
+        input.bytes = await readBodyBytes(req, MAX_ATTACHMENT_BYTES)
+      }
       const result = await asOperator(() => call(input))
       if (url.pathname === "/api/cancel" || url.pathname === "/api/close") {
         res.writeHead(204).end()

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react"
 import { createRoot } from "react-dom/client"
 import MarkdownIt from "markdown-it"
 import { AgentChat } from "@collegevine/trellis-app-sdk/agent-ui"
+import { uploadDemoAttachment } from "../shared/agent-input-attachment.mjs"
 import { followAgentExecution, keepStreamingOutput } from "../shared/agent-execution-stream.mjs"
 
 const storageKey = "trellis-enrollment-admin-agent-chat-v2"
@@ -296,20 +297,22 @@ function EnrollmentConversation({ chat, context, mcpEnabled }) {
     }
   }
 
-  function send(text) {
+  function send(text, attachments = []) {
     return perform(async signal => {
       const context = readContext()
       const { termId, campusId } = context
-      const fingerprint = JSON.stringify([text, termId, campusId])
+      const attachmentIds = attachments.map(({ id }) => id)
+      const fingerprint = JSON.stringify([text, termId, campusId, attachmentIds])
       if (retry.current?.fingerprint !== fingerprint) retry.current = { fingerprint, key: crypto.randomUUID() }
       const receipt = await callApi(signal, "submit", { body: {
-        conversationId: chat.id, idempotencyKey: retry.current.key, text, termId, campusId
+        conversationId: chat.id, idempotencyKey: retry.current.key, text, termId, campusId, attachmentIds
       } })
       if (signal.aborted) return
       const rebound = latest.current.historyId && latest.current.historyId !== receipt.history_id
       if (rebound) stopStreams()
       const entries = rebound ? [] : latest.current.entries.filter(entry => entry.id !== receipt.id)
       const entry = queuedEntry(receipt.id, receipt.accepted_at, { kind: "app-request", text, enrollmentScope: viewName(context) })
+      if (attachments.length > 0) entry.event.attachments = attachments
       update({
         historyId: receipt.history_id,
         entries: [...entries, entry],
@@ -378,6 +381,7 @@ function EnrollmentConversation({ chat, context, mcpEnabled }) {
       closed={state.closed}
       error={state.error}
       onSend={send}
+      uploadAttachment={(file) => uploadDemoAttachment(chat.id, file, lifetime.current?.signal)}
       onCancel={cancel}
       onClose={state.historyId ? close : undefined}
       onLoadEarlier={state.before ? () => perform(signal => loadHistory(signal, state.before)) : undefined}
