@@ -7,6 +7,7 @@ import {
   getAgentExecution,
   listAgentInputRequests,
   createAgentExecutionStreamGrant,
+  resetAgentConversationSandbox,
   respondToAgentInputRequest,
   submitAgentExecution,
   TrellisAppApiError
@@ -328,6 +329,24 @@ describe("agent input and lifecycle controls", () => {
     expectRequest(`${path}${HISTORY_QUERY}`, "POST")
   })
 
+  it("resets a selected sandbox with a stable idempotency key", async () => {
+    fetchMock.mockImplementation(async () => new Response(null, { status: 204 }))
+
+    const reset = () => resetAgentConversationSandbox(CONVERSATION_ID, { ...SESSION, idempotencyKey: "reset-1" })
+    await expect(withSession(reset)).resolves.toBeUndefined()
+    await expect(withSession(reset)).resolves.toBeUndefined()
+
+    expect(fetchMock.mock.calls[0]).toEqual(fetchMock.mock.calls[1])
+    expectRequest(`${CONVERSATION_PATH}/sandbox/reset${HISTORY_QUERY}`, "POST")
+    expect(fetchMock.mock.calls[0]![1]?.headers).toMatchObject({ "Idempotency-Key": "reset-1" })
+  })
+
+  it("requires a valid reset key", async () => {
+    await expect(withSession(() => resetAgentConversationSandbox(CONVERSATION_ID, { ...SESSION, idempotencyKey: "" })))
+      .rejects.toMatchObject({ status: 400, body: { error: "invalid_request" } })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
   it("keeps the normal typed API error for an unsuccessful control request", async () => {
     fetchMock.mockResolvedValue(jsonResponse(404, { error: "execution_not_found" }))
 
@@ -355,7 +374,8 @@ describe("agent access", () => {
       listAgentInputRequests(CONVERSATION_ID, EXECUTION_ID, SESSION),
       respondToAgentInputRequest(CONVERSATION_ID, EXECUTION_ID, INPUT_ID, { outcome: "approved" }, SESSION),
       cancelAgentExecution(CONVERSATION_ID, EXECUTION_ID, SESSION),
-      closeAgentConversation(CONVERSATION_ID, SESSION)
+      closeAgentConversation(CONVERSATION_ID, SESSION),
+      resetAgentConversationSandbox(CONVERSATION_ID, { ...SESSION, idempotencyKey: "reset-1" })
     ]
     await Promise.all(calls.map(call => expect(call).rejects.toMatchObject({ status: 401 })))
     expect(fetchMock).not.toHaveBeenCalled()

@@ -624,6 +624,11 @@ workflows against the synthetic pilot.
 The [enrollment admin demo](examples/enrollment-admin-demo/README.md) uses the
 same SDK in a dashboard with a contextual agent side panel.
 
+Use `resetAgentConversationSandbox(conversationId, { historyId, idempotencyKey })`
+to replace the sandbox while keeping the selected session, history, and saved
+context. Reuse the key for a retry of the same reset. Generate a new key for a
+separate reset request.
+
 ### Agent UI Kit
 
 Import the React 19 kit from `@collegevine/trellis-app-sdk/agent-ui`. It

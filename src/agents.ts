@@ -41,7 +41,7 @@ export interface AgentExecution {
   result?: { text: string }
 }
 
-/** Selects the history that owns an execution or is being closed. */
+/** Selects the history that owns the operation. */
 export interface AgentHistorySelection {
   /** Use the opaque `history_id` from the submit receipt or history response. */
   historyId: string
@@ -172,14 +172,7 @@ export async function submitAgentExecution(
   { text, idempotencyKey }: SubmitAgentExecutionInput
 ): Promise<AgentExecutionReceipt> {
   requireAuthenticatedMode(OPERATION)
-  if (
-    typeof idempotencyKey !== "string" || idempotencyKey.length === 0 ||
-    idempotencyKey.length > 128 || /[^!-~]/.test(idempotencyKey)
-  ) {
-    throw new TrellisAppApiError(
-      "Idempotency key must contain 1–128 visible ASCII characters", 400, { error: "invalid_request" }
-    )
-  }
+  validateIdempotencyKey(idempotencyKey)
   return request<AgentExecutionReceipt>(`${conversationPath(conversationId)}/executions`, {
     method: "POST",
     body: { input: { text } },
@@ -322,6 +315,30 @@ export async function closeAgentConversation(
   return requestNoContent(`${conversationPath(conversationId)}/close${historyQuery(historyId)}`, {
     method: "POST"
   })
+}
+
+/**
+ * Reset the sandbox while retaining the selected session and history. Server-only.
+ * Reuse the idempotency key when retrying a reset after a lost response.
+ */
+export async function resetAgentConversationSandbox(
+  conversationId: string,
+  { historyId, idempotencyKey }: AgentHistorySelection & { idempotencyKey: string }
+): Promise<void> {
+  requireAuthenticatedMode(OPERATION)
+  validateIdempotencyKey(idempotencyKey)
+  return requestNoContent(`${conversationPath(conversationId)}/sandbox/reset${historyQuery(historyId)}`, {
+    method: "POST",
+    idempotencyKey
+  })
+}
+
+function validateIdempotencyKey(key: string): void {
+  if (typeof key !== "string" || key.length === 0 || key.length > 128 || /[^!-~]/.test(key)) {
+    throw new TrellisAppApiError(
+      "Idempotency key must contain 1–128 visible ASCII characters", 400, { error: "invalid_request" }
+    )
+  }
 }
 
 function conversationPath(conversationId: string): string {

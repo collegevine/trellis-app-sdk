@@ -65,6 +65,7 @@ export {
   getAgentConversationHistory,
   getAgentExecution,
   listAgentInputRequests,
+  resetAgentConversationSandbox,
   respondToAgentInputRequest,
   submitAgentExecution
 } from "./agents.js"
