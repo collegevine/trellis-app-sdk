@@ -87,6 +87,7 @@ export type {
   AgentPendingInputRequest,
   AgentQuestion,
   AgentToolEffect,
+  AgentToolProgress,
   SubmitAgentExecutionInput
 } from "./agents.js"
 export type { AgentExecutionStreamGrant } from "./agent-stream.js"

@@ -88,6 +88,13 @@ export interface AgentToolEffect {
   status: "queued" | "dispatching" | "succeeded" | "failed" | "ambiguous" | "not_dispatched"
 }
 
+/** Temporary tool activity from the scoped execution stream. */
+export interface AgentToolProgress {
+  id: string
+  name: string
+  status: "running" | "succeeded" | "failed"
+}
+
 /** A typed input request, with its recorded response and continuation when present. */
 export type AgentInputRequest = {
   id: string
@@ -144,6 +151,7 @@ export interface AgentConversationEntry {
     text?: string
     input_requests?: AgentInputRequestSummary[]
     artifacts?: AgentArtifactReference[]
+    tools?: AgentToolProgress[]
   }
 }
 

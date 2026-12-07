@@ -76,6 +76,15 @@ async function collect(body: ReadableStream<Uint8Array>): Promise<AgentExecution
 }
 
 describe("agent execution event decoding", () => {
+  it("decodes only typed tool status and uses a separate cursor", async () => {
+    const tool = { id: "439c1dc9-3167-4071-ada5-276252e339a7", name: "mcp__ontology__query", status: "running" }
+    const wire = 'id: c1-0.d0\nevent: tool_progress\ndata: ' +
+      JSON.stringify({ ...tool, arguments: { protected: true }, providerPayload: "private" }) + '\n\n'
+    expect(await collect(bytes([encode(wire)]))).toEqual([
+      { type: "tool_progress", id: "c1-0.d0", data: tool }
+    ])
+  })
+
   it("handles UTF-8, CRLF, LF, and CR when every byte is split across reads", async () => {
     const text = [
       "\uFEFF: initial comment\r\n\r\n",

@@ -205,7 +205,7 @@ function EnrollmentConversation({ chat, context, mcpEnabled }) {
     void followAgentExecution({
       query,
       signal: streamSignal,
-      onPreview: text => updateOutput({ status: "running", text }),
+      onPreview: (text, tools) => updateOutput({ status: "running", text, tools }),
       onInput: async () => {
         const details = await inputDetails(streamSignal, historyId, executionId)
         if (current(streamSignal, historyId) && !latest.current.closed) {

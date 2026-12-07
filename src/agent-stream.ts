@@ -1,4 +1,4 @@
-import type { AgentExecutionStatus, AgentInputRequest, AgentQuestion } from "./agents.js"
+import type { AgentExecutionStatus, AgentInputRequest, AgentQuestion, AgentToolProgress } from "./agents.js"
 import type { JsonValue } from "./ontology.js"
 
 /** Short-lived permission to read one execution's direct Orchestrator stream. Keep in memory. */
@@ -21,6 +21,7 @@ export interface AgentExecutionStreamOptions {
  */
 export type AgentExecutionStreamEvent =
   | { type: "output"; id: string; data: { text: string } }
+  | { type: "tool_progress"; id: string; data: AgentToolProgress }
   | { type: "user_input_request"; id: string; data: AgentInputRequest & { status: "pending" } }
   | {
     type: "terminal"
@@ -155,6 +156,7 @@ function addField(frame: Frame, line: string): void {
 function decodeFrame({ type, id, data: lines }: Frame): AgentExecutionStreamEvent | undefined {
   switch (type) {
     case "output":
+    case "tool_progress":
     case "user_input_request":
     case "terminal":
     case "replay_expired":
@@ -179,6 +181,12 @@ function decodeFrame({ type, id, data: lines }: Frame): AgentExecutionStreamEven
   }
   if (!isAgentStreamCursor(id)) throw new AgentExecutionStreamProtocolError()
   if (type === "output" && typeof data.text === "string") return { type, id, data: { text: data.text } }
+  if (type === "tool_progress" && typeof data.id === "string" &&
+      /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(data.id) &&
+      typeof data.name === "string" && /^[a-zA-Z][a-zA-Z0-9_.-]{0,127}$/.test(data.name) &&
+      (data.status === "running" || data.status === "succeeded" || data.status === "failed")) {
+    return { type, id, data: { id: data.id, name: data.name, status: data.status } }
+  }
   if (type === "user_input_request") return { type, id, data: pendingRequest(data) }
   if (type === "terminal" && isTerminalStatus(data.status) && (data.reason === undefined || typeof data.reason === "string")) {
     return { type, id, data: { status: data.status, ...(data.reason !== undefined && { reason: data.reason }) } }

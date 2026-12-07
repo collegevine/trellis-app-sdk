@@ -180,7 +180,7 @@ function followTurn(view, executionId) {
   void followAgentExecution({
     query,
     signal,
-    onPreview: text => updateOutput({ status: "running", text }),
+    onPreview: (text, tools) => updateOutput({ status: "running", text, tools }),
     onInput: async () => {
       const details = await api("input", { query, signal })
       if (!isCurrent()) return

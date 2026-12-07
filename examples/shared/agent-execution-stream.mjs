@@ -40,6 +40,7 @@ export async function followAgentExecution({
 }) {
   let cursor
   let text = ""
+  const tools = new Map()
   let failures = 0
   let terminal = false
   let replayExpired = false
@@ -86,7 +87,10 @@ export async function followAgentExecution({
             if (event.id && event.id === cursor) continue
             if (event.type === "output") {
               text += event.data.text
-              onPreview(text)
+              onPreview(text, Array.from(tools.values()))
+            } else if (event.type === "tool_progress") {
+              tools.set(event.data.id, event.data)
+              onPreview(text, Array.from(tools.values()))
             } else if (event.type === "user_input_request") {
               // A replay can contain the original request after someone has resolved it.
               await onInput()
@@ -117,7 +121,8 @@ export async function followAgentExecution({
         await onInput()
         if (signal.aborted) return
         text = ""
-        onPreview(text)
+        tools.clear()
+        onPreview(text, [])
         cursor = undefined
         replayExpired = false
       }

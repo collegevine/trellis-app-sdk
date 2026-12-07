@@ -98,6 +98,7 @@ function TranscriptRows({
   return entries.map((entry) => {
     const text = userEventText(entry.event)
     const artifacts = entry.output.artifacts
+    const tools = entry.output.status === "running" ? entry.output.tools : undefined
     const effect = entry.event.input_request?.tool_effect
     const turn = (
       <article className="trellis-agent-turn" key={entry.id}>
@@ -121,6 +122,13 @@ function TranscriptRows({
         <Message align="start" className="trellis-agent-message">
           <MessageContent className="trellis-agent-message-body">
             <span className="trellis-agent-message-role">Agent</span>
+            {tools?.length ? (
+              <ul className="trellis-agent-tool-progress" aria-label="Tool activity">
+                {tools.map(tool => (
+                  <li key={tool.id}><code>{tool.name}</code> · {tool.status === "running" ? "Running" : tool.status === "succeeded" ? "Finished" : "Failed"}</li>
+                ))}
+              </ul>
+            ) : null}
             {entry.output.text && (renderReply ? renderReply(entry.output.text, entry) : <p>{entry.output.text}</p>)}
             {Boolean(artifacts?.length) && (
               <ul aria-label="Attachments">
