@@ -46,6 +46,8 @@ function AgentAvatar({ agent }: { agent: AgentSummary }) {
   return <span className="trellis-agent-avatar" aria-hidden="true">{agent.avatar ?? [...agent.name.trim()][0]?.toUpperCase() ?? "?"}</span>
 }
 
+const DEFAULT_MESSAGE_LIMIT = 16_384
+
 const statusText: Record<AgentExecutionStatus, string> = {
   pending: "Queued",
   running: "Working…",
@@ -79,6 +81,8 @@ export interface AgentTranscriptProps {
   artifactHref?: (artifact: AgentArtifactReference, entry: AgentConversationEntry) => string | undefined
   /** Prepares a widget action's prompt for the conversation that owns the saved message. */
   onWidgetPrompt?: (prompt: string, entry: AgentConversationEntry) => void
+  /** Maximum Unicode code points in trimmed edits and, in AgentChat, new messages. */
+  maxMessageLength?: number
   /** Starts a new turn from a terminal user message. */
   onResubmit?: (entry: AgentConversationEntry, input: AgentMessageResubmission) => void | Promise<void>
 }
@@ -95,7 +99,8 @@ export function AgentTranscript(props: AgentTranscriptProps) {
 }
 
 function TranscriptRows({
-  entries, emptyState = "Start a conversation with this agent.", renderEvent, renderReply, artifactHref, onWidgetPrompt, onResubmit, inScroller, resubmitDisabled
+  entries, emptyState = "Start a conversation with this agent.", renderEvent, renderReply, artifactHref, onWidgetPrompt, onResubmit,
+  maxMessageLength = DEFAULT_MESSAGE_LIMIT, inScroller, resubmitDisabled
 }: AgentTranscriptProps & { inScroller?: boolean; resubmitDisabled?: boolean }) {
   if (!entries.length) {
     return inScroller
@@ -117,12 +122,8 @@ function TranscriptRows({
               <span className="trellis-agent-message-role">You</span>
               <Bubble align="end" variant="muted" className="trellis-agent-user-bubble">
                 <BubbleContent className="trellis-agent-message-body">
-                  {renderEvent ? renderEvent(text, entry) : (
-                    <>
-                      <p>{text}</p>
-                      {effect && <p>{toolEffectText[effect.status]}</p>}
-                    </>
-                  )}
+                  {renderEvent ? renderEvent(text, entry) : <p>{text}</p>}
+                  {effect && <p>{toolEffectText[effect.status]}</p>}
                   {entry.event.attachments?.length ? (
                     <ul className="trellis-agent-input-files" aria-label="Attached files">
                       {entry.event.attachments.map((file) => <li key={file.id}>{file.name}</li>)}
@@ -132,7 +133,8 @@ function TranscriptRows({
               </Bubble>
               {onResubmit && entry.event.kind === "app-request" &&
                 entry.output.status !== "pending" && entry.output.status !== "running" && (
-                  <MessageResubmission key={entry.id} text={text} disabled={resubmitDisabled} onResubmit={(input) => onResubmit(entry, input)} />
+                  <MessageResubmission key={entry.id} text={text} disabled={resubmitDisabled}
+                    maxMessageLength={maxMessageLength} onResubmit={(input) => onResubmit(entry, input)} />
                 )}
             </MessageContent>
           </Message>
@@ -170,14 +172,17 @@ function TranscriptRows({
   })
 }
 
-function MessageResubmission({ text, disabled, onResubmit }: {
+function MessageResubmission({ text, disabled, maxMessageLength, onResubmit }: {
   text: string
   disabled?: boolean
+  maxMessageLength: number
   onResubmit: (input: AgentMessageResubmission) => void | Promise<void>
 }) {
   const [draft, setDraft] = useState<string>()
   const action = useAction()
   const edited = draft?.trim()
+  const limitId = useId()
+  const overLimit = !fitsMessageLimit(edited ?? "", maxMessageLength)
   const unavailable = disabled || action.pending
 
   async function submit(input: AgentMessageResubmission) {
@@ -195,14 +200,15 @@ function MessageResubmission({ text, disabled, onResubmit }: {
       ) : (
         <form className="trellis-agent-turn-edit" onSubmit={(event) => {
           event.preventDefault()
-          if (edited && fitsMessageLimit(edited, 16_384)) void submit({ mode: "edit", text: edited })
+          if (edited && !overLimit) void submit({ mode: "edit", text: edited })
         }}>
-          <textarea aria-label="Edit message" value={draft} disabled={unavailable} rows={3}
-            onChange={(event) => setDraft(event.currentTarget.value)} />
+          <textarea aria-label="Edit message" aria-describedby={overLimit ? limitId : undefined}
+            value={draft} disabled={unavailable} rows={3} onChange={(event) => setDraft(event.currentTarget.value)} />
           <div className="trellis-agent-turn-actions">
             <Button variant="ghost" type="button" disabled={unavailable} onClick={() => setDraft(undefined)}>Cancel edit</Button>
-            <Button type="submit" disabled={unavailable || !edited || !fitsMessageLimit(edited, 16_384)}>Send edit</Button>
+            <Button type="submit" disabled={unavailable || !edited || overLimit}>Send edit</Button>
           </div>
+          {overLimit && <p id={limitId} className="trellis-agent-error" role="status">Message must be at most {maxMessageLength} characters.</p>}
         </form>
       )}
       {action.error && <p className="trellis-agent-error" role="alert">{action.error}</p>}
@@ -237,7 +243,7 @@ function fitsMessageLimit(text: string, limit: number) {
 }
 
 /** A text composer with explicit send and optional stop controls. */
-export function AgentComposer({ onSend, tiers, uploadAttachment, onStop, suggestions, disabled, sendDisabled, maxMessageLength = 16_384, placeholder = "Ask the agent…", promptSuggestion }: AgentComposerProps) {
+export function AgentComposer({ onSend, tiers, uploadAttachment, onStop, suggestions, disabled, sendDisabled, maxMessageLength = DEFAULT_MESSAGE_LIMIT, placeholder = "Ask the agent…", promptSuggestion }: AgentComposerProps) {
   const labelId = useId()
   const limitId = `${labelId}-limit`
   const [draft, setDraft] = useState("")
@@ -376,10 +382,8 @@ export interface AgentChatProps extends AgentTranscriptProps {
   suggestions?: readonly string[]
   /** Temporarily pause sends while the app loads conversation state. */
   sendDisabled?: boolean
-  /** Maximum Unicode code points in the trimmed message, including suggestions. */
-  maxMessageLength?: number
   closed?: boolean
-  /** Display an app-owned error, such as a failed poll or history refresh. */
+  /** Display an app-owned error, such as a failed stream or history refresh. */
   error?: string
   className?: string
 }
@@ -411,6 +415,7 @@ export function AgentChat({ agent, entries, emptyState, renderEvent, renderReply
               <TranscriptRows entries={entries} emptyState={emptyState} renderEvent={renderEvent} renderReply={renderReply} artifactHref={artifactHref}
                 onWidgetPrompt={closed || sendDisabled ? undefined : onWidgetPrompt ?? ((prompt, entry) => setWidgetDraft({ prompt, executionId: entry.id }))}
                 onResubmit={closed ? undefined : onResubmit}
+                maxMessageLength={maxMessageLength}
                 resubmitDisabled={sendDisabled || Boolean(active)}
                 inScroller />
               {inputRequests?.map(({ executionId, request }) => (

@@ -558,6 +558,34 @@ await submitAgentExecution(conversationId, {
 })
 ```
 
+A hosted Lambda app cannot accept a direct browser binary request of that
+size. The synchronous invocation envelope is 6 MiB. Base64 and event
+metadata leave less than 4.5 MiB for file bytes. [AWS Lambda quotas](https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html)
+
+For larger supported files, stage the file from the browser with
+[`uploadFile`](#user-file-uploads). Send the staging key and metadata to an
+authenticated app route as JSON. In that route, verify that the key belongs
+to the signed-in operator and conversation using your app's private staging
+records. Resolve it with `fileUrl` and fetch the bytes on the server before
+registering the attachment. Reuse the staging record's attachment UUID on
+registration retries.
+
+```ts
+import { fileUrl, uploadAgentAttachment } from "@collegevine/trellis-app-sdk"
+
+// staged is your authorized staging record, scoped to this operator and chat.
+const object = await fetch(await fileUrl(staged.s3Key))
+if (!object.ok) throw new Error("Could not read the staged attachment.")
+
+const attachment = await uploadAgentAttachment(conversationId, {
+  attachmentId: staged.attachmentId,
+  filename: staged.filename,
+  contentType: staged.contentType,
+  bytes: new Uint8Array(await object.arrayBuffer())
+})
+// Pass attachment.id in the turn's attachmentIds.
+```
+
 A turn accepts up to five files totaling 10 MiB. The composer supports photos,
 PDFs, Word documents, spreadsheets, archives, and Unicode text or source files.
 The agent revision must allow `mcp__attachments__read_attachment` to read

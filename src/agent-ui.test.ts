@@ -63,12 +63,14 @@ describe("AgentTranscript restored history", () => {
     expect(markup).toContain("The tool outcome is unknown.")
   })
 
-  it("passes a label and the original textless event to the custom renderer", () => {
-    const entry = restoredDecision("tool_approval", "denied")
+  it("passes the canonical decision to the custom renderer and still shows the tool effect", () => {
+    const entry = restoredDecision("tool_approval", "approved")
+    entry.event.input_request!.tool_effect = { id: "effect-1", status: "ambiguous" }
     const renderEvent = vi.fn((text: string) => createElement("mark", null, `Recorded: ${text}`))
     const markup = renderToStaticMarkup(createElement(AgentTranscript, { entries: [entry], renderEvent }))
-    expect(renderEvent).toHaveBeenCalledExactlyOnceWith("Denied the tool call.", entry)
-    expect(markup).toContain("<mark>Recorded: Denied the tool call.</mark>")
+    expect(renderEvent).toHaveBeenCalledExactlyOnceWith("Approved the tool call.", entry)
+    expect(markup).toContain("<mark>Recorded: Approved the tool call.</mark>")
+    expect(markup).toContain("The tool outcome is unknown.")
   })
 
   it("uses the host's same-origin download link for an artifact-only reply", () => {
