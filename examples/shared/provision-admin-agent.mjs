@@ -68,7 +68,7 @@ function requireId(value, flag) {
 async function revisionToolPolicy(servers, artifacts) {
   const policy = { AskUserQuestion: "approval_required" }
   if (artifacts) {
-    policy.Read = "auto_run"
+    policy["mcp__attachments__read_attachment"] = "auto_run"
     policy.Write = "auto_run"
     policy.mcp__artifacts__show_artifact = "auto_run"
   }
