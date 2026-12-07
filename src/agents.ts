@@ -83,6 +83,15 @@ export type AgentConversationHistoryOptions = {
   | { historyId: string; before?: string }
 )
 
+/** Start a fresh turn from a terminal chat message. */
+export type AgentExecutionResubmission = AgentHistorySelection & {
+  /** Reuse this key only when retrying the same resubmission. */
+  idempotencyKey: string
+} & (
+  | { mode: "resend"; text?: never }
+  | { mode: "edit"; text: string }
+)
+
 export type AgentInputKind = "question" | "tool_approval"
 export type AgentInputStatus = "pending" | "resolved" | "expired"
 
@@ -178,6 +187,7 @@ export interface AgentConversationEntry {
     text?: string
     attachments?: AgentAttachmentReference[]
     input_request?: AgentInputRequestSummary
+    resubmission?: { source_execution_id: string; mode: AgentExecutionResubmission["mode"] }
   }
   output: {
     status: AgentExecutionStatus
@@ -255,6 +265,30 @@ function validateAttachmentId(id: string): void {
   if (!ATTACHMENT_ID.test(id) || id === "00000000-0000-0000-0000-000000000000") {
     throw new TrellisAppApiError("An agent attachment ID must be a nonzero UUID", 400, { error: "invalid_request" })
   }
+}
+
+/**
+ * Resend the original input or replace its text in a new execution. Server-only.
+ * The original turn stays in history and previous tool decisions do not carry over.
+ */
+export async function resubmitAgentExecution(
+  conversationId: string,
+  executionId: string,
+  { historyId, idempotencyKey, mode, text }: AgentExecutionResubmission
+): Promise<AgentExecutionReceipt> {
+  requireAuthenticatedMode(OPERATION)
+  validateIdempotencyKey(idempotencyKey)
+  if (mode === "edit") {
+    if (typeof text !== "string" || !text.trim() || text.includes("\0") || [...text].length > 16_384) {
+      throw new TrellisAppApiError("Edited text must be nonblank and contain at most 16,384 characters", 400, { error: "invalid_request" })
+    }
+  } else if (mode !== "resend" || text !== undefined) {
+    throw new TrellisAppApiError("Invalid agent execution resubmission", 400, { error: "invalid_request" })
+  }
+  return request<AgentExecutionReceipt>(
+    `${executionPath(conversationId, executionId)}/resubmissions${historyQuery(historyId)}`,
+    { method: "POST", body: { mode, text }, idempotencyKey }
+  )
 }
 
 /** Read the execution status and saved result. Server-only. */

@@ -67,6 +67,7 @@ export {
   listAgentInputRequests,
   resetAgentConversationSandbox,
   respondToAgentInputRequest,
+  resubmitAgentExecution,
   submitAgentExecution,
   uploadAgentAttachment
 } from "./agents.js"
@@ -78,6 +79,7 @@ export type {
   AgentConversationHistoryOptions,
   AgentExecution,
   AgentExecutionReceipt,
+  AgentExecutionResubmission,
   AgentExecutionStatus,
   AgentHistorySelection,
   AgentInputKind,

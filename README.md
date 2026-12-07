@@ -568,6 +568,18 @@ visible ASCII characters for each turn. Retry the same text with the same key.
 If the API returns `429`,
 `TrellisAppApiError.retryAfter` carries its `Retry-After` header when present.
 
+Use `resubmitAgentExecution(conversationId, executionId, options)` for a
+deliberate new turn based on a terminal chat execution in the selected history.
+Pass `mode: "resend"` to reuse the original text, or `mode: "edit"` with
+replacement `text`. Both preserve the authorized attachments. Use a new
+idempotency key for a new resubmission and reuse that key if the same request
+fails in transit. The original execution stays in history. New entries expose
+`event.resubmission.source_execution_id` and `event.resubmission.mode`.
+
+The API rejects an active source or one with unresolved input, an ambiguous
+tool effect, or an unknown runtime outcome. Use the original submit key to
+recover a lost admission receipt.
+
 The browser can stream directly from Orchestrator while the app's existing
 session controls access. Expose a same-origin, authenticated POST that takes
 the execution and history handles. Return the grant JSON with `Cache-Control:

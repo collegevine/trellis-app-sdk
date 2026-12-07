@@ -9,6 +9,7 @@ import {
   createAgentExecutionStreamGrant,
   resetAgentConversationSandbox,
   respondToAgentInputRequest,
+  resubmitAgentExecution,
   submitAgentExecution,
   uploadAgentAttachment,
   TrellisAppApiError
@@ -476,3 +477,39 @@ function expectRequest(path: string, method: string, body?: unknown, accept = "a
     expect(JSON.parse(String(init?.body))).toEqual(body)
   }
 }
+
+describe("agent execution resubmissions", () => {
+  it("resends a selected execution with a stable caller key and no replacement text", async () => {
+    const receipt = { id: CONTINUATION_ID, history_id: HISTORY_ID, accepted_at: ACCEPTED_AT }
+    fetchMock.mockImplementation(async () => jsonResponse(202, { data: receipt }))
+    const resend = () => resubmitAgentExecution(CONVERSATION_ID, EXECUTION_ID, {
+      ...SESSION, mode: "resend", idempotencyKey: "resend-1"
+    })
+    expect(await withSession(resend)).toEqual(receipt)
+    expect(await withSession(resend)).toEqual(receipt)
+    expect(fetchMock.mock.calls[0]).toEqual(fetchMock.mock.calls[1])
+    expectRequest(`${EXECUTION_PATH}/resubmissions${HISTORY_QUERY}`, "POST", { mode: "resend" })
+    expect(new Headers(fetchMock.mock.calls[0]![1]?.headers).get("Idempotency-Key")).toBe("resend-1")
+  })
+
+  it("sends an explicit edit without modifying the original execution", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(202, { data: { id: CONTINUATION_ID } }))
+
+    expect(await withSession(() => resubmitAgentExecution(CONVERSATION_ID, EXECUTION_ID, {
+      ...SESSION, mode: "edit", text: "A revised message.", idempotencyKey: "edit-1"
+    }))).toEqual({ id: CONTINUATION_ID })
+    expectRequest(`${EXECUTION_PATH}/resubmissions${HISTORY_QUERY}`, "POST", {
+      mode: "edit", text: "A revised message."
+    })
+  })
+
+  it("rejects an invalid edit or retry key before making the request", async () => {
+    await expect(withSession(() => resubmitAgentExecution(CONVERSATION_ID, EXECUTION_ID, {
+      ...SESSION, mode: "edit", text: " ", idempotencyKey: "edit-1"
+    }))).rejects.toMatchObject({ status: 400, body: { error: "invalid_request" } })
+    await expect(withSession(() => resubmitAgentExecution(CONVERSATION_ID, EXECUTION_ID, {
+      ...SESSION, mode: "resend", idempotencyKey: ""
+    }))).rejects.toMatchObject({ status: 400, body: { error: "invalid_request" } })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+})
