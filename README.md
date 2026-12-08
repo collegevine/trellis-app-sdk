@@ -514,6 +514,11 @@ is aborted.
 
 ### Agent conversations
 
+Set `config_values.CHAT_AGENT_ID` in `deploy_app` to the UUID of an Orchestrator
+agent in the app's school. Rails pins the agent's published default revision
+when it reserves the deployment. Redeploying with the same agent keeps the pin,
+and rolling back restores the selected deployment's pin.
+
 Call the App's configured agent from a server loader or action. These functions
 require an authenticated deployment and a signed-in HQ operator authorized for
 the Apps Invoking Agents pilot. They use the existing signed session and
