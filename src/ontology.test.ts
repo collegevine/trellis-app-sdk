@@ -677,7 +677,7 @@ function withSession<T>(subjectType: SubjectType, fn: () => T): T {
         name: SESSION_COOKIE,
         value: session,
         maxAgeSeconds: 600
-      }).split(";")[0]
+      }).split(";")[0]!
     }
   })
   return runWithRequest({ request }, fn)

@@ -10,29 +10,35 @@ import { currentRequest } from "./context.js"
 import { loggedApiFetch } from "./api-log.js"
 
 /**
- * Thrown by every SDK call on any non-2xx response (or when a 2xx body is not
- * valid JSON). Inspect `status` and `body` to branch on the specific failure;
+ * Thrown by SDK calls on validation failures, non-2xx responses, or unexpected success responses.
+ * Inspect `status` and `body` to branch on the specific failure.
  * `body` is the parsed error payload, typically `{ error: "<code>" }`, whose
  * codes are documented per function.
  */
 export class TrellisAppApiError extends Error {
-  /** HTTP status code of the failed response. */
+  /** HTTP status code associated with the failure. */
   readonly status: number
   /** Parsed response body, typically `{ error: "<code>" }`. */
   readonly body: unknown
+  /** Raw `Retry-After` header, when sent by the API. */
+  readonly retryAfter?: string
 
-  constructor(message: string, status: number, body: unknown) {
+  constructor(message: string, status: number, body: unknown, retryAfter?: string) {
     super(message)
     this.name = "TrellisAppApiError"
     this.status = status
     this.body = body
+    this.retryAfter = retryAfter
   }
 }
 
 export interface RequestOptions {
-  method?: "GET" | "POST" | "PATCH" | "DELETE"
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"
   // When set, JSON-encoded into the request body and Content-Type is set.
   body?: unknown
+  idempotencyKey?: string
+  signal?: AbortSignal
+  redirect?: "error"
   // Authenticate as the deployment regardless of auth mode, for calls that
   // belong to the app rather than to the signed-in user.
   withDeploymentSecret?: boolean
@@ -68,20 +74,48 @@ export async function requestEnvelope<T, M>(
   path: string,
   options: RequestOptions = {}
 ): Promise<{ data: T; meta: M }> {
+  return parseEnvelope<T, M>(await sendRequest(path, options))
+}
+
+export async function requestNoContent(
+  path: string,
+  options: RequestOptions
+): Promise<void> {
+  const response = await sendRequest(path, options)
+  await requireSuccess(response)
+  if (response.status !== 204) {
+    await response.body?.cancel()
+    throw new TrellisAppApiError(
+      `Trellis App API returned ${response.status} where 204 was expected`,
+      response.status,
+      null
+    )
+  }
+}
+
+export async function requestAttachment(path: string, signal?: AbortSignal): Promise<Response> {
+  const response = await sendRequest(path, { signal, redirect: "error" }, "application/octet-stream")
+  await requireSuccess(response)
+  return response
+}
+
+function sendRequest(path: string, options: RequestOptions, accept = "application/json"): Promise<Response> {
   const baseUrl = readEnv(ENV_TRELLIS_APP_API_URL)
 
   const headers: Record<string, string> = {
     ...authHeaders(options.withDeploymentSecret),
-    Accept: "application/json"
+    Accept: accept
   }
   if (options.body !== undefined) headers["Content-Type"] = "application/json"
+  if (options.idempotencyKey !== undefined) headers["Idempotency-Key"] = options.idempotencyKey
 
-  const response = await loggedApiFetch(joinUrl(baseUrl, path), {
+  return loggedApiFetch(joinUrl(baseUrl, path), {
     method: options.method ?? "GET",
     headers,
-    body: options.body !== undefined ? JSON.stringify(options.body) : undefined
+    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+    ...(options.signal && { signal: options.signal }),
+    ...(options.redirect && { redirect: options.redirect })
   })
-  return parseEnvelope<T, M>(response)
 }
 
 // Throws the 401 the API would return, without calling it, for operations
@@ -134,7 +168,8 @@ export async function requestRaw<T>(
       Accept: "application/json",
       "Content-Type": contentType
     },
-    body
+    // Node's fetch types permit a wider Uint8Array than DOM BodyInit.
+    body: body as RequestInit["body"]
   })
   return unwrapResponse<T>(response)
 }
@@ -147,19 +182,22 @@ async function unwrapResponse<T>(response: Response): Promise<T> {
 async function parseEnvelope<T, M>(
   response: Response
 ): Promise<{ data: T; meta: M }> {
+  await requireSuccess(response)
   const text = await response.text()
-
-  if (!response.ok) {
-    throw new TrellisAppApiError(
-      `Trellis App API request failed (${response.status})`,
-      response.status,
-      parseJsonBody(text, response.status, { strict: false })
-    )
-  }
-
   const body = parseJsonBody(text, response.status, { strict: true })
   const { data, meta } = body as { data: T; meta: M }
   return { data, meta }
+}
+
+async function requireSuccess(response: Response): Promise<void> {
+  if (response.ok) return
+  const text = await response.text()
+  throw new TrellisAppApiError(
+    `Trellis App API request failed (${response.status})`,
+    response.status,
+    parseJsonBody(text, response.status, { strict: false }),
+    response.headers.get("Retry-After") ?? undefined
+  )
 }
 
 function authHeaders(withDeploymentSecret = false): Record<string, string> {
