@@ -134,7 +134,7 @@ async function checkPagedHistory(asOperator, conversationId, binding, expectedOr
 
 async function checkApprovalDecisions(asOperator, conversationId, executionId, binding) {
   const seeder = process.env.APP_AGENT_CONVERSATION_APPROVAL_SEEDER
-  if (!seeder) return
+  if (!seeder) return []
   execFileSync(seeder, [executionId], { timeout: 9_000, stdio: "pipe" })
 
   const requests = await asOperator(
@@ -142,6 +142,7 @@ async function checkApprovalDecisions(asOperator, conversationId, executionId, b
   )
   const names = new Map(requests.map((request) => [request.tool_approval.tool_name, request]))
   assert.equal(names.size, 2)
+  const continuationIds = []
   for (const [toolName, outcome] of [
     ["qa_fixture_approval_yes", "approved"],
     ["qa_fixture_approval_no", "denied"]
@@ -158,9 +159,14 @@ async function checkApprovalDecisions(asOperator, conversationId, executionId, b
     assert.equal(accepted.id, request.id)
     assert.equal(accepted.status, "resolved")
     assert.deepEqual(accepted.response, decision)
-    assert.equal(accepted.continuation_execution_id, undefined)
+    const continuationId = accepted.continuation_execution_id
+    assert.ok(continuationId)
+    assert.notEqual(continuationId, executionId)
+    continuationIds.push(continuationId)
     assert.deepEqual(await respond(), accepted)
   }
+  assert.equal(new Set(continuationIds).size, 2)
+  return continuationIds
 }
 
 async function checkActiveCancellation(asOperator, conversationId, submit, binding) {
@@ -179,12 +185,12 @@ async function checkActiveCancellation(asOperator, conversationId, submit, bindi
     { timeoutMs: TURN_TIMEOUT_MS, message: "Expected a running agent to cancel" }
   )
 
-  await checkApprovalDecisions(asOperator, conversationId, executionId, binding)
+  const approvalContinuationIds = await checkApprovalDecisions(asOperator, conversationId, executionId, binding)
   const cancel = () => asOperator(() => sdk.cancelAgentExecution(conversationId, executionId, binding))
   assert.equal(await cancel(), undefined)
   assert.equal(await cancel(), undefined)
   await waitForTerminal(asOperator, conversationId, executionId, binding, "canceled")
-  return executionId
+  return { canceledId: executionId, approvalContinuationIds }
 }
 
 test("an app signs in and drives a protected agent conversation end to end", {
@@ -238,13 +244,21 @@ test("an app signs in and drives a protected agent conversation end to end", {
   const continuationId = response.continuation_execution_id
   await checkPagedHistory(asOperator, conversationId, binding, [continuationId, question.id, first.id])
 
-  const canceledId = await checkActiveCancellation(asOperator, conversationId, submit, binding)
+  const { canceledId, approvalContinuationIds } = await checkActiveCancellation(
+    asOperator, conversationId, submit, binding
+  )
   const close = () => asOperator(() => sdk.closeAgentConversation(conversationId, binding))
   assert.equal(await close(), undefined)
   assert.equal(await close(), undefined)
   const closed = await history(binding)
   assert.ok(closed.closed_at)
-  assert.deepEqual(closed.entries.map(({ id, output }) => [id, output.status]), [
+  const resumed = closed.entries.slice(0, approvalContinuationIds.length)
+  assert.deepEqual(resumed.map(({ id }) => id), [...approvalContinuationIds].reverse())
+  for (const entry of resumed) {
+    assert.equal(entry.event.kind, "user-input-response")
+    assert.ok(TERMINAL_STATES.has(entry.output.status))
+  }
+  assert.deepEqual(closed.entries.slice(resumed.length).map(({ id, output }) => [id, output.status]), [
     [canceledId, "canceled"],
     [continuationId, "completed"],
     [question.id, "completed"],
