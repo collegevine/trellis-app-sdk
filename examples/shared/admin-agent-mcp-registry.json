@@ -2,62 +2,36 @@
   "admin-synthetic-ontology": {
     "type": "http",
     "url": "https://host.docker.internal/admin-mcp-demo-tools/mcp",
-    "scopes": [
-      {
-        "origin": "ap2560-enrollment-rails",
-        "tenant_ids": ["20000000-0000-4000-8000-000000000007"]
-      }
-    ],
     "allowed_tools": ["query_ontology"]
   },
   "admin-synthetic-trellis": {
     "auth": "rails_admin",
     "type": "http",
     "url": "https://host.docker.internal/trellis/api/v1/internal/orchestrator/admin-mcp/trellis",
-    "scopes": [{
-      "origin": "ap2560-enrollment-rails",
-      "tenant_ids": ["20000000-0000-4000-8000-000000000007"]
-    }],
     "allowed_tools": ["list_agents"]
   },
   "admin-synthetic-tinybird": {
     "auth": "rails_admin",
     "type": "http",
     "url": "https://host.docker.internal/trellis/api/v1/internal/orchestrator/admin-mcp/tinybird",
-    "scopes": [{
-      "origin": "ap2560-enrollment-rails",
-      "tenant_ids": ["20000000-0000-4000-8000-000000000007"]
-    }],
     "allowed_tools": ["call_endpoint"]
   },
   "admin-synthetic-slate": {
     "auth": "rails_admin",
     "type": "http",
     "url": "https://host.docker.internal/trellis/api/v1/internal/orchestrator/admin-mcp/slate",
-    "scopes": [{
-      "origin": "ap2560-enrollment-rails",
-      "tenant_ids": ["20000000-0000-4000-8000-000000000007"]
-    }],
     "allowed_tools": ["list_tables"]
   },
   "admin-synthetic-salesforce": {
     "auth": "rails_admin",
     "type": "http",
     "url": "https://host.docker.internal/trellis/api/v1/internal/orchestrator/admin-mcp/salesforce",
-    "scopes": [{
-      "origin": "ap2560-enrollment-rails",
-      "tenant_ids": ["20000000-0000-4000-8000-000000000007"]
-    }],
     "allowed_tools": ["getUserInfo"]
   },
   "admin-synthetic-databricks": {
     "auth": "rails_admin",
     "type": "http",
     "url": "https://host.docker.internal/trellis/api/v1/internal/orchestrator/admin-mcp/databricks",
-    "scopes": [{
-      "origin": "ap2560-enrollment-rails",
-      "tenant_ids": ["20000000-0000-4000-8000-000000000007"]
-    }],
     "allowed_tools": ["databricks_demo_sql"]
   }
 }

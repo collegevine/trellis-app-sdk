@@ -41,7 +41,8 @@ Rails and the tool call to local Trellis Tools.
 
 Bind the Rails fixture to a new agent and revision ID. Set
 `ADMIN_DEMO_ORCHESTRATOR_MANAGEMENT_TOKEN` to the local catalog credential,
-then register those IDs. The provisioner verifies the stored revision and
+then register those IDs. The provisioner enrolls the synthetic tenant, binds
+the six configured MCP servers to it, and verifies the stored revision and
 its exact tool policy. It allows the configured MCP reads and typed questions.
 Use `--artifacts` only for the isolated synthetic fixture that exercises file
 publication from the sandbox.

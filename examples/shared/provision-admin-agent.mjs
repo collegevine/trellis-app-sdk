@@ -88,18 +88,17 @@ function entriesMatch(stored, requested) {
     Object.entries(requested).every(([key, value]) => stored[key] === value)
 }
 
-function catalogUrl(value) {
+function apiUrl(value) {
   const url = new URL(value)
   if (!loopbackHosts.has(url.hostname) || !["http:", "https:"].includes(url.protocol) ||
       url.username || url.password || url.search || url.hash) {
     throw new Error("Use a loopback Orchestrator URL without credentials, a query, or a fragment")
   }
   if (!url.pathname.endsWith("/")) url.pathname += "/"
-  return new URL("api/v2/agents/", url)
+  return new URL("api/v2/", url)
 }
 
-async function catalogRequest(url, headers, body) {
-  const method = body ? "PUT" : "GET"
+async function request(url, headers, method, body) {
   const response = await fetch(url, {
     method,
     headers,
@@ -110,10 +109,10 @@ async function catalogRequest(url, headers, body) {
   if (response.status === 409) {
     throw new Error(`${method} ${url.pathname} found a conflicting immutable catalog entry. Use a new ID for changed configuration.`)
   }
-  if (response.status !== 200 && !(method === "PUT" && response.status === 201)) {
+  if (!response.ok) {
     throw new Error(`${method} ${url.pathname} returned HTTP ${response.status}`)
   }
-  return response.json()
+  return response
 }
 
 async function main() {
@@ -135,8 +134,11 @@ async function main() {
   const tenantId = requireId(values["tenant-id"], "--tenant-id")
   const agentId = requireId(values["agent-id"], "--agent-id")
   const revisionId = requireId(values["revision-id"], "--revision-id")
-  const agentUrl = new URL(agentId, catalogUrl(values.url))
-  const revisionUrl = new URL(`${agentUrl.pathname}/revisions/${revisionId}`, agentUrl)
+  const api = apiUrl(values.url)
+  const tenantUrl = new URL(`tenants/${tenantId}`, api)
+  const bindingsUrl = new URL(`tenants/${tenantId}/bindings`, api)
+  const agentUrl = new URL(`agents/${agentId}`, api)
+  const revisionUrl = new URL(`agents/${agentId}/revisions/${revisionId}`, api)
   const model = values.model.trim()
   if (!model) throw new Error("--model cannot be empty")
   const token = process.env.ADMIN_DEMO_ORCHESTRATOR_MANAGEMENT_TOKEN?.trim()
@@ -152,14 +154,20 @@ async function main() {
     "X-Tenant-ID": tenantId
   }
 
-  const agent = await catalogRequest(agentUrl, headers, { name: agentName })
+  await request(tenantUrl, headers, "PUT")
+  if (Object.keys(servers).length) {
+    await request(bindingsUrl, headers, "PUT", {
+      mcp_servers: Object.values(servers), webhook_destinations: [], usage_destinations: []
+    })
+  }
+  const agent = await (await request(agentUrl, headers, "PUT", { name: agentName })).json()
   if (agent.id !== agentId || agent.tenant_id !== tenantId || agent.name !== agentName) {
     throw new Error("The Orchestrator returned an unexpected admin agent")
   }
-  await catalogRequest(revisionUrl, headers, {
+  await request(revisionUrl, headers, "PUT", {
     model, system_prompt: prompt, mcp_servers: servers, tool_policy: toolPolicy
   })
-  const revision = await catalogRequest(revisionUrl, headers)
+  const revision = await (await request(revisionUrl, headers, "GET")).json()
   const storedServers = revision.mcp_servers ?? {}
   if (revision.id !== revisionId || revision.tenant_id !== tenantId || revision.agent_id !== agentId ||
       revision.model !== model || revision.system_prompt !== prompt ||
