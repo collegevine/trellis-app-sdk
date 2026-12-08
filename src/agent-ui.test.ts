@@ -1,0 +1,184 @@
+import { createElement } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
+import { describe, expect, it, vi } from "vitest"
+import { AgentComposer, AgentTranscript } from "./agent-ui.js"
+import { AgentInputCard } from "./agent-ui-input.js"
+import type { AgentConversationEntry, AgentInputRequestSummary } from "./agents.js"
+
+const decisions = [
+  ["question", "answered", "Answered the agent’s question."],
+  ["question", "dismissed", "Dismissed the agent’s question."],
+  ["tool_approval", "approved", "Approved the tool call."],
+  ["tool_approval", "denied", "Denied the tool call."]
+] as const
+
+function restoredDecision(kind: AgentInputRequestSummary["kind"], outcome?: AgentInputRequestSummary["outcome"]): AgentConversationEntry {
+  return {
+    id: "continuation",
+    accepted_at: "2026-12-02T18:00:00Z",
+    event: {
+      id: "response-event",
+      kind: "user-input-response",
+      input_request: { id: "input-request", kind, status: "resolved", outcome }
+    },
+    output: { status: "completed", text: "I can continue now." }
+  }
+}
+
+describe("AgentTranscript restored history", () => {
+  it("renders saved widget values as text and offers only explicit prompt actions", () => {
+    const entry = restoredDecision("question", "answered")
+    entry.output.widgets = [
+      { id: "metric", version: 1, kind: "metric", title: "Enrollment <script>", value: "42",
+        actions: [{ label: "Compare cohorts", prompt: "Compare cohorts." }] },
+      { id: "chart", version: 1, kind: "chart", title: "By campus", points: [{ label: "North", value: 32 }] },
+      { id: "table", version: 1, kind: "table", title: "Campus totals", columns: ["Campus", "Number"], rows: [["South", "10"]] }
+    ]
+    const markup = renderToStaticMarkup(createElement(AgentTranscript, { entries: [entry], onWidgetPrompt: vi.fn() }))
+
+    expect(markup).toContain("Enrollment &lt;script&gt;")
+    expect(markup).not.toContain("<script>")
+    expect(markup).toContain("<meter")
+    expect(markup).toContain("<table")
+    expect(markup).toContain("Compare cohorts")
+  })
+
+  it.each(decisions)("renders a %s with the recorded %s outcome before the agent reply", (kind, outcome, label) => {
+    const entry = restoredDecision(kind, outcome)
+    const markup = renderToStaticMarkup(createElement(AgentTranscript, { entries: [entry] }))
+    const userMessage = markup.slice(0, markup.indexOf('data-align="start"'))
+    expect(userMessage).toContain('data-slot="message" data-align="end"')
+    expect(userMessage).toContain('data-slot="bubble-content"')
+    expect(userMessage).toContain(`<p>${label}</p>`)
+    expect(markup.indexOf(label)).toBeLessThan(markup.indexOf("I can continue now."))
+  })
+
+  it("shows ambiguous tool execution separately from the restored approval", () => {
+    const entry = restoredDecision("tool_approval", "approved")
+    const request = entry.event.input_request!
+    request.tool_effect = { id: "effect-1", status: "ambiguous" }
+
+    const markup = renderToStaticMarkup(createElement(AgentTranscript, { entries: [entry] }))
+    expect(markup).toContain("Approved the tool call.")
+    expect(markup).toContain("The tool outcome is unknown.")
+  })
+
+  it("passes the canonical decision to the custom renderer and still shows the tool effect", () => {
+    const entry = restoredDecision("tool_approval", "approved")
+    entry.event.input_request!.tool_effect = { id: "effect-1", status: "ambiguous" }
+    const renderEvent = vi.fn((text: string) => createElement("mark", null, `Recorded: ${text}`))
+    const markup = renderToStaticMarkup(createElement(AgentTranscript, { entries: [entry], renderEvent }))
+    expect(renderEvent).toHaveBeenCalledExactlyOnceWith("Approved the tool call.", entry)
+    expect(markup).toContain("<mark>Recorded: Approved the tool call.</mark>")
+    expect(markup).toContain("The tool outcome is unknown.")
+  })
+
+  it("uses the host's same-origin download link for an artifact-only reply", () => {
+    const entry = restoredDecision("question")
+    entry.output.text = undefined
+    const artifact = { id: "published-id", name: "Admissions report.csv", content_type: "text/csv", size_bytes: 84, created_at: entry.accepted_at }
+    entry.output.artifacts = [artifact]
+    const artifactHref = vi.fn((file) => `/files/${file.id}`)
+
+    const markup = renderToStaticMarkup(createElement(AgentTranscript, { entries: [entry], artifactHref }))
+
+    expect(artifactHref).toHaveBeenCalledExactlyOnceWith(artifact, entry)
+    expect(markup).toContain('<a href="/files/published-id">Admissions report.csv</a>')
+    expect(markup).not.toContain('data-status="completed"')
+  })
+
+  it("renders a generic decision when the saved event lacks an outcome", () => {
+    const entry = restoredDecision("question")
+    const markup = renderToStaticMarkup(createElement(AgentTranscript, { entries: [entry] }))
+    expect(markup).toContain("Responded to the agent.")
+  })
+
+  it("offers edit and resend only for terminal user messages", () => {
+    const message = restoredDecision("question", "answered")
+    message.id = "completed-message"
+    message.event = { id: "message", kind: "app-request", text: "Synthetic enrollment question" }
+    const pending = { ...message, id: "pending", output: { status: "running" as const } }
+    const markup = renderToStaticMarkup(createElement(AgentTranscript, {
+      entries: [restoredDecision("question", "answered"), message, pending],
+      onResubmit: vi.fn()
+    }))
+    expect(suggestionButtons(markup)).toEqual([
+      { text: "Edit message", disabled: false },
+      { text: "Resend message", disabled: false }
+    ])
+  })
+})
+
+function suggestionButtons(markup: string) {
+  return [...markup.matchAll(/<button\b([^>]*)>([^<]*)<\/button>/gu)]
+    .filter(([, attributes]) => attributes?.includes('type="button"'))
+    .map(([, attributes, text]) => ({ text, disabled: attributes?.includes('disabled=""') }))
+}
+
+describe("AgentInputCard approval actions", () => {
+  it("opens review for protected tool calls and keeps denial available", () => {
+    const markup = renderToStaticMarkup(createElement(AgentInputCard, {
+      request: {
+        id: "protected-approval",
+        kind: "tool_approval",
+        status: "pending",
+        tool_approval: { tool_name: "Write", arguments: { path: "report.txt" }, confirmation_required: true }
+      },
+      onRespond: vi.fn()
+    }))
+
+    expect(suggestionButtons(markup)).toEqual([
+      { text: "Deny tool call", disabled: false },
+      { text: "Review approval", disabled: false }
+    ])
+  })
+})
+
+it("offers a custom answer beside choices and allows questions to be skipped", () => {
+  const markup = renderToStaticMarkup(createElement(AgentInputCard, {
+    request: {
+      id: "two-questions",
+      kind: "question",
+      status: "pending",
+      question: { questions: [
+        { id: "first", text: "Which program?", options: [{ label: "Engineering" }] },
+        { id: "second", text: "Which campus?" }
+      ] }
+    },
+    onRespond: vi.fn()
+  }))
+
+  expect(markup).toContain("Engineering")
+  expect(markup).toContain("Custom answer")
+  expect(markup).toContain("Which campus?")
+  expect(markup).not.toMatch(/(?:<input|<textarea)\b[^>]*\brequired/)
+})
+
+describe("AgentComposer Unicode limits", () => {
+  it("uses code points for the default message limit without a native UTF-16 cap", () => {
+    const suggestion = "😀".repeat(8_193)
+    const markup = renderToStaticMarkup(createElement(AgentComposer, { onSend: vi.fn(), suggestions: [suggestion] }))
+    expect(suggestionButtons(markup)).toEqual([{ text: suggestion, disabled: false }])
+    expect(markup).not.toMatch(/<textarea\b[^>]*\bmaxlength=/i)
+  })
+
+  it("allows trimmed mixed Unicode text at the custom limit and blocks longer text", () => {
+    const suggestions = ["  a😀b  ", "a😀b😀"]
+    const markup = renderToStaticMarkup(createElement(AgentComposer, { onSend: vi.fn(), suggestions, maxMessageLength: 3 }))
+    expect(suggestionButtons(markup)).toEqual([
+      { text: suggestions[0], disabled: false },
+      { text: suggestions[1], disabled: true }
+    ])
+  })
+})
+
+it("offers the deployment's tiers and keeps the default selectable", () => {
+  const markup = renderToStaticMarkup(createElement(AgentComposer, {
+    onSend: vi.fn(),
+    tiers: [{ value: "cv-high", label: "Advanced" }]
+  }))
+  expect(markup).toContain('aria-label="Model tier"')
+  expect(markup).toContain('value="" selected="">Default')
+  expect(markup).toContain('value="cv-high">Advanced')
+  expect(markup).not.toContain('value="cv-low"')
+})

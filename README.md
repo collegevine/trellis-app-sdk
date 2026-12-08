@@ -4,7 +4,7 @@ Server-side SDK for Trellis Apps. Calls the Trellis App API on your
 behalf, transparently switching between two authentication modes
 chosen at deploy time.
 
-The package root is server-only. Use `/client` from
+The package root is server-only. Use `/client` and `/agent-ui` from
 browser code. Keep credentials and SDK API calls in your server routes.
 
 ## API reference
@@ -575,6 +575,7 @@ replacement `text`. Both preserve the authorized attachments. Use a new
 idempotency key for a new resubmission and reuse that key if the same request
 fails in transit. The original execution stays in history. New entries expose
 `event.resubmission.source_execution_id` and `event.resubmission.mode`.
+Pass `onResubmit` to `AgentChat` to show edit and resend on terminal user messages.
 
 The API rejects an active source or one with unresolved input, an ambiguous
 tool effect, or an unknown runtime outcome. Use the original submit key to
@@ -660,8 +661,10 @@ an approved request can have an `ambiguous` effect when execution could not be
 confirmed. Read the input request or conversation history for the latest status.
 
 While a turn runs, `tool_progress` frames report a public tool ID, name, and
-status. Saved widgets are available through `result.widgets` and
-`output.widgets` after completion.
+status. The UI Kit renders them when the host places the latest frame per tool
+ID in the active entry's `output.tools`. Saved widgets are available through
+`result.widgets` and `output.widgets` after completion. `AgentChat` renders
+the declarative widgets and adds the selected follow-up prompt to its draft.
 `cancelAgentExecution(conversationId, executionId, selection)`
 cancels a turn. `closeAgentConversation(conversationId, selection)` closes the
 selected session and keeps its history readable.
@@ -670,6 +673,47 @@ Use `resetAgentConversationSandbox(conversationId, { historyId, idempotencyKey }
 to replace the sandbox while keeping the selected session, history, and saved
 context. Reuse the key for a retry of the same reset. Generate a new key for a
 separate reset request.
+
+### Agent UI Kit
+
+Import the React 19 kit from `@collegevine/trellis-app-sdk/agent-ui`. It
+uses [shadcn AI Elements](https://ui.shadcn.com/docs/ai-elements) for the
+transcript, composer, and tool approvals. `AgentCard` provides an agent entry
+point and `AgentChat` works in a panel or full-page chat. Compose your own
+layout with `AgentTranscript`, `AgentComposer`, and `AgentInputCard`.
+Import the stylesheet for scoped defaults that pick up the app's shadcn theme
+variables. The stylesheet works in apps that use plain CSS as well as Tailwind.
+
+```tsx
+import { AgentChat } from "@collegevine/trellis-app-sdk/agent-ui"
+import "@collegevine/trellis-app-sdk/agent-ui.css"
+
+<AgentChat
+  agent={{ name: "Enrollment assistant", description: "Ask about this dashboard." }}
+  entries={conversation.entries}
+  inputRequests={conversation.inputRequests}
+  closed={conversation.closed}
+  onSend={sendMessage}
+  onCancel={stopExecution}
+  onClose={closeConversation}
+  onLoadEarlier={conversation.hasEarlier ? loadEarlier : undefined}
+  onRespond={respondToInput}
+  suggestions={["How are applications tracking?"]}
+/>
+```
+
+Pass `entries` in chronological order. SDK history pages arrive newest first,
+so reverse each page before prepending it to the transcript. Load the typed
+details for pending requests and pass them as `{ executionId, request }`.
+After responding, refresh that request and open a stream for any continuation
+with the same `history_id`. Use a React `key` based on the conversation when
+one panel switches between chats to reset the draft and local form state.
+
+The app owns its endpoints, conversation IDs, idempotency keys, history,
+and stream connections. Call the server SDK from those endpoints. Resolve a UI
+callback after updating the relevant app state, and reject it to show a retry
+message. `renderEvent` can add app-owned context to each user message, and
+`renderReply` can render saved agent replies as Markdown or rich text.
 
 ### Tasks
 
