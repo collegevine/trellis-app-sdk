@@ -94,18 +94,24 @@ export async function requestNoContent(
 }
 
 export async function requestAttachment(path: string, signal?: AbortSignal): Promise<Response> {
-  const response = await sendRequest(path, { signal, redirect: "error" }, "application/octet-stream")
+  const response = await sendRequest(path, { signal, redirect: "error" }, "application/octet-stream", "identity")
   await requireSuccess(response)
   return response
 }
 
-function sendRequest(path: string, options: RequestOptions, accept = "application/json"): Promise<Response> {
+function sendRequest(
+  path: string,
+  options: RequestOptions,
+  accept = "application/json",
+  acceptEncoding?: "identity"
+): Promise<Response> {
   const baseUrl = readEnv(ENV_TRELLIS_APP_API_URL)
 
   const headers: Record<string, string> = {
     ...authHeaders(options.withDeploymentSecret),
     Accept: accept
   }
+  if (acceptEncoding !== undefined) headers["Accept-Encoding"] = acceptEncoding
   if (options.body !== undefined) headers["Content-Type"] = "application/json"
   if (options.idempotencyKey !== undefined) headers["Idempotency-Key"] = options.idempotencyKey
 
@@ -126,6 +132,23 @@ export function requireAuthenticatedMode(operation: string): void {
   if (readAuthMode() === AUTH_MODE_AUTHENTICATED) return
   const message = `${operation} requires an authenticated Trellis App session`
   throw new TrellisAppApiError(message, 401, { error: "unauthorized", message })
+}
+
+// Session cookies also reach sibling app origins. Require proof of the
+// exact app origin when a browser action uses one to authorize an agent write.
+export function requireSameOriginRequest(): void {
+  const { url, headers, method } = currentRequest()
+  const site = headers.get("Sec-Fetch-Site")
+  const origin = headers.get("Origin")
+  if (
+    !["POST", "PUT", "PATCH", "DELETE"].includes(method) ||
+    (site !== null && site !== "same-origin") ||
+    (origin === null ? site !== "same-origin" : origin !== new URL(url).origin)
+  ) {
+    throw new TrellisAppApiError("Agent actions require a same-origin request", 403, {
+      error: "invalid_request_origin"
+    })
+  }
 }
 
 // Drops keys whose value is `undefined`, so optional fields the caller left

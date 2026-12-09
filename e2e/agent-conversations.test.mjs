@@ -55,7 +55,10 @@ function operatorFixture() {
     .split(";")[0]
 
   return async (fn) => {
-    const request = new Request("http://localhost/", { headers: { cookie } })
+    const request = new Request("http://localhost/", {
+      method: "POST",
+      headers: { cookie, Origin: "http://localhost" }
+    })
     return runWithRequest({ request }, fn)
   }
 }

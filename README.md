@@ -580,6 +580,13 @@ The API rejects an active source or one with unresolved input, an ambiguous
 tool effect, or an unknown runtime outcome. Use the original submit key to
 recover a lost admission receipt.
 
+Call agent actions from same-origin POST, PUT, PATCH, or DELETE routes. The SDK
+checks the incoming request's Fetch Metadata or Origin headers before
+submitting, uploading, resubmitting, responding, cancelling, closing, resetting,
+or issuing a stream grant. The SDK throws a 403 error when a request lacks
+same-origin evidence or identifies another site or app. Preserve the original
+request URL, method, and headers if you use a custom server adapter.
+
 The browser can stream directly from Orchestrator while the app's existing
 session controls access. Expose a same-origin, authenticated POST that takes
 the execution and history handles. Return the grant JSON with `Cache-Control:

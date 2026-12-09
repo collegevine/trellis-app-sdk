@@ -228,11 +228,77 @@ describe("agent artifact downloads", () => {
     expect(result.headers.get("Content-Type")).toBe("application/octet-stream")
     expect(result.headers.get("Content-Disposition")).toBe(disposition)
     expect(result.headers.get("Content-Length")).toBe("3")
-    expect(result.headers.get("Cache-Control")).toBe("private, no-store")
+    expect(result.headers.get("Cache-Control")).toBe("private, no-store, no-transform")
     expect(result.headers.get("X-Content-Type-Options")).toBe("nosniff")
     expect(result.headers.get("Set-Cookie")).toBeNull()
     expect(result.headers.get("X-Internal-Object-Key")).toBeNull()
     expect(new Uint8Array(await result.arrayBuffer())).toEqual(body)
+  })
+
+  it.each<Record<string, string>>([
+    {},
+    { "Content-Encoding": "gzip", "Content-Length": "23" }
+  ])("returns decoded attachment bytes with the actual length (%j)", async (wireHeaders) => {
+    fetchMock.mockResolvedValue(new Response("abc", {
+      headers: { "Content-Type": "application/octet-stream", "Content-Disposition": disposition, ...wireHeaders }
+    }))
+
+    const result = await withSession(() => downloadAgentArtifact(CONVERSATION_ID, INPUT_ID, SESSION))
+
+    expect(fetchMock.mock.calls[0]?.[1]?.headers).toMatchObject({ "Accept-Encoding": "identity" })
+    expect(result.headers.get("Content-Length")).toBe("3")
+    expect(result.headers.get("Content-Encoding")).toBeNull()
+    expect(await result.text()).toBe("abc")
+  })
+
+  it("cancels a body that exceeds the limit without a length header", async () => {
+    const cancel = vi.fn()
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new Uint8Array(6 * 1024 * 1024))
+        controller.enqueue(new Uint8Array(6 * 1024 * 1024))
+      },
+      cancel
+    })
+    fetchMock.mockResolvedValue(new Response(body, {
+      headers: { "Content-Type": "application/octet-stream", "Content-Disposition": disposition }
+    }))
+
+    await expect(withSession(() => downloadAgentArtifact(CONVERSATION_ID, INPUT_ID, SESSION)))
+      .rejects.toMatchObject({ status: 502, body: { error: "invalid_artifact_download" } })
+    expect(cancel).toHaveBeenCalledOnce()
+  })
+
+  it("rejects a streamed identity body that exceeds its declared length", async () => {
+    fetchMock.mockResolvedValue(new Response("abc", {
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "Content-Disposition": disposition,
+        "Content-Length": "2"
+      }
+    }))
+
+    const result = await withSession(() => downloadAgentArtifact(CONVERSATION_ID, INPUT_ID, SESSION))
+
+    await expect(result.text()).rejects.toMatchObject({ status: 502, body: { error: "invalid_artifact_download" } })
+  })
+
+  it("preserves streaming for responses with an identity length", async () => {
+    let stream: ReadableStreamDefaultController<Uint8Array> | undefined
+    const body = new ReadableStream<Uint8Array>({ start(controller) { stream = controller } })
+    fetchMock.mockResolvedValue(new Response(body, {
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "Content-Disposition": disposition,
+        "Content-Length": "3"
+      }
+    }))
+
+    const result = await withSession(() => downloadAgentArtifact(CONVERSATION_ID, INPUT_ID, SESSION))
+
+    stream!.enqueue(new Uint8Array([1, 2, 3]))
+    stream!.close()
+    expect(new Uint8Array(await result.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]))
   })
 
   it("rejects inline content and preserves authorization errors", async () => {
@@ -454,14 +520,84 @@ describe("agent access", () => {
   })
 })
 
-function withSession<T>(run: () => T): T {
+describe("agent action origin checks", () => {
+  it.each([
+    { site: "same-site", origin: "http://sibling.test", method: "POST" },
+    { site: "cross-site", origin: "http://localhost", method: "POST" },
+    { site: "same-origin", origin: "http://sibling.test", method: "POST" },
+    { origin: "null", method: "POST" },
+    { method: "POST" },
+    { site: "same-origin", method: "GET" }
+  ])("rejects untrusted action requests (%j) before making an API call", async ({ site, origin, method }) => {
+    fetchMock.mockResolvedValue(jsonResponse(202, { data: { id: EXECUTION_ID } }))
+
+    await expect(withSession(() => submitAgentExecution(CONVERSATION_ID, EXECUTION_INPUT), {
+      method,
+      ...(site && { site }),
+      ...(origin && { origin })
+    })).rejects.toMatchObject({ status: 403, body: { error: "invalid_request_origin" } })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it("applies the origin check to every agent action", async () => {
+    const result = await withSession(() => {
+      const actions = [
+        uploadAgentAttachment(CONVERSATION_ID, {
+          attachmentId: ATTACHMENT_ID, filename: "note.txt", bytes: new Uint8Array([1]), contentType: "text/plain"
+        }),
+        resubmitAgentExecution(CONVERSATION_ID, EXECUTION_ID, {
+          ...SESSION, mode: "resend", idempotencyKey: "resend-1"
+        }),
+        createAgentExecutionStreamGrant(CONVERSATION_ID, EXECUTION_ID, SESSION),
+        respondToAgentInputRequest(CONVERSATION_ID, EXECUTION_ID, INPUT_ID, { outcome: "approved" }, SESSION),
+        cancelAgentExecution(CONVERSATION_ID, EXECUTION_ID, SESSION),
+        closeAgentConversation(CONVERSATION_ID, SESSION),
+        resetAgentConversationSandbox(CONVERSATION_ID, { ...SESSION, idempotencyKey: "reset-1" })
+      ]
+      return Promise.allSettled(actions)
+    }, { method: "POST", site: "same-site" })
+
+    expect(result).toHaveLength(7)
+    for (const outcome of result) {
+      expect(outcome).toMatchObject({
+        status: "rejected",
+        reason: { status: 403, body: { error: "invalid_request_origin" } }
+      })
+    }
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it("allows the matching Origin when Fetch Metadata is absent", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(202, { data: { id: EXECUTION_ID } }))
+
+    await expect(withSession(() => submitAgentExecution(CONVERSATION_ID, EXECUTION_INPUT), {
+      method: "POST", origin: "http://localhost"
+    })).resolves.toEqual({ id: EXECUTION_ID })
+  })
+
+  it("keeps safe reads available on ordinary navigations", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, { data: { id: EXECUTION_ID } }))
+
+    await expect(withSession(() => getAgentExecution(CONVERSATION_ID, EXECUTION_ID, SESSION), {
+      method: "GET", site: "cross-site"
+    })).resolves.toEqual({ id: EXECUTION_ID })
+  })
+})
+
+function withSession<T>(
+  run: () => T,
+  { method, site, origin }: { method: string; site?: string; origin?: string } = { method: "POST", site: "same-origin" }
+): T {
   const session: SessionCookie = {
     accessToken: OPERATOR_TOKEN,
     expiresAt: Math.floor(Date.now() / 1000) + 300,
     user: { name: "Test operator", emailHashes: [], subjectType: "hq_user" }
   }
   const cookie = signedCookieHeader({ name: SESSION_COOKIE, value: session, maxAgeSeconds: 300 }).split(";")[0]!
-  const request = new Request("http://localhost/", { headers: { cookie } })
+  const headers = new Headers({ cookie })
+  if (site !== undefined) headers.set("Sec-Fetch-Site", site)
+  if (origin !== undefined) headers.set("Origin", origin)
+  const request = new Request("http://localhost/", { method, headers })
   return runWithRequest({ request }, run)
 }
 
