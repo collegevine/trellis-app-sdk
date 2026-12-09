@@ -1,14 +1,15 @@
 # Local admin agent for both demos
 
-Both demos use one synthetic Rails app, Orchestrator agent and immutable
-revision. The revision combines the synthetic enrollment dataset with six
-read-only MCP bindings. Each demo keeps its own browser conversation history
-and sends requests through its local SDK-backed server.
+Both demos can share one Orchestrator agent and immutable revision. The
+revision uses synthetic enrollment data and six read-only MCP bindings. Each
+demo keeps its own browser conversation history and sends requests through its
+local SDK-backed server.
 
 ## Configure the local stack
 
-Start the synthetic Rails, Trellis Tools, and Orchestrator fixture on the
-admin MCP stack revisions. Use Docker (`VM_MODE=local`) and the Harness’s
+Start the synthetic Rails, Trellis Tools, and Orchestrator fixture. Use the
+matching Rails and Trellis Tools candidates that implement typed Apps ontology
+grants and admin deployment trust. Use Docker (`VM_MODE=local`) and the Harness’s
 standard Anthropic provider with a development `ANTHROPIC_API_KEY` in the
 Orchestrator process. Set `V2_MCP_SERVERS` to the contents of
 [`admin-agent-mcp-registry.json`](admin-agent-mcp-registry.json) and
@@ -17,8 +18,12 @@ Orchestrator process. Set `V2_MCP_SERVERS` to the contents of
 Set the Rails `TRELLIS_V2_ADMIN_MCP_RESOURCES` map to the exact URLs of the
 five `rails_admin` entries, keyed by their aliases `trellis`, `tinybird`,
 `slate`, `salesforce`, and `databricks`. The TLS router sends those paths to
-the synthetic Rails instance. Give the fixture operator school-focus access
-and enable the fixture connector credentials and Databricks reader. For the
+the synthetic Rails instance. Set Rails
+`TRELLIS_V2_ADMIN_MCP_TRUSTED_DEPLOYMENT_UIDS` to a JSON array containing the
+exact UID of each demo deployment that should have admin reads. Sign in as an
+internal admin or a school platform admin at the fixture school. Ordinary
+staff and constituent callers can exercise ontology through the same revision.
+Enable the fixture connector credentials and Databricks reader. For the
 Databricks connector check, configure the synthetic Rails fixture's school as
 demo-eligible and route the check to the demo reader. Use matching Rails and
 Databricks MCP builds so the connector uses the current token check and
@@ -53,11 +58,12 @@ node examples/shared/provision-admin-agent.mjs \
   --agent-id "$AGENT_ID" --revision-id "$REVISION_ID"
 ```
 
-Both demos can use the same synthetic agent revision. Each browser origin
-must match the canonical origin configured by its Rails fixture. If you run
-both demos on their default ports at once, use a Rails fixture and manifest
-for each origin. Each manifest declares `mcp_enabled` as a boolean. The matching operator and deployment credentials stay
-beside the public manifest outside this repository. To enable direct browser
+Each browser origin must match the canonical origin configured by its Rails
+fixture. If you run both demos on their default ports at once, use a separate
+Rails app deployment and manifest for each origin. Trust each deployment UID
+separately. A redeploy or rollback needs a new trust entry. Each manifest
+declares `mcp_enabled` as a boolean. Keep the matching operator and deployment
+credentials beside the public manifest outside this repository. To enable direct browser
 streams locally, configure Orchestrator's `V2_BROWSER_STREAM_PUBLIC_URL`
 with its loopback base URL (including `/orchestrator` if configured) and
 `V2_BROWSER_STREAM_SIGNING_KEY` with a dedicated, base64-encoded 32-byte key.
@@ -88,8 +94,10 @@ Slate uses a Rails MCP endpoint with the product's Slate credential and a
 read-only Direct SQL connection. Salesforce and Databricks have their own
 credential or provisioning requirements.
 
-The demos use synthetic upstream responses for the admin connectors. Rails
-performs the runtime grant and provider access checks and forwards calls
-through the existing Slate and Salesforce controllers. The protected ontology
-read runs through local Trellis Tools. Use the Harness tool events and upstream
-fixture logs to verify what ran in a turn.
+The demo connector check uses synthetic upstream responses. Rails validates
+the runtime grant, live role, and deployment UID. The protected ontology read
+runs through local Trellis Tools with the same signed user or verified
+constituent scope as a direct Apps read. Use the Harness tool events and
+upstream fixture logs to verify what ran in a turn. The separate role matrix
+exercised `list_agents`, `query_ontology`, and revocation on one pinned
+revision. [Verification results](https://linear.app/collegevine/document/verification-results-appendix-74685cc152e0)
