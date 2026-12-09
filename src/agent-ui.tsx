@@ -83,7 +83,7 @@ export interface AgentTranscriptProps {
   onWidgetPrompt?: (prompt: string, entry: AgentConversationEntry) => void
   /** Maximum Unicode code points in trimmed edits and, in AgentChat, new messages. */
   maxMessageLength?: number
-  /** Starts a new turn from a terminal user message. */
+  /** Starts a new turn after the source message and its continuations have settled. */
   onResubmit?: (entry: AgentConversationEntry, input: AgentMessageResubmission) => void | Promise<void>
 }
 
@@ -100,14 +100,19 @@ export function AgentTranscript(props: AgentTranscriptProps) {
 
 function TranscriptRows({
   entries, emptyState = "Start a conversation with this agent.", renderEvent, renderReply, artifactHref, onWidgetPrompt, onResubmit,
-  maxMessageLength = DEFAULT_MESSAGE_LIMIT, inScroller, resubmitDisabled
-}: AgentTranscriptProps & { inScroller?: boolean; resubmitDisabled?: boolean }) {
+  maxMessageLength = DEFAULT_MESSAGE_LIMIT, inScroller, resubmitDisabled, inputRequests
+}: AgentTranscriptProps & {
+  inScroller?: boolean
+  resubmitDisabled?: boolean
+  inputRequests?: readonly AgentChatInputRequest[]
+}) {
   if (!entries.length) {
     return inScroller
       ? <MessageScroller.Item className="trellis-agent-empty">{emptyState}</MessageScroller.Item>
       : <div className="trellis-agent-empty">{emptyState}</div>
   }
 
+  const unsettled = onResubmit ? unsettledExecutions(entries, inputRequests) : undefined
   return entries.map((entry) => {
     const text = userEventText(entry.event)
     const artifacts = entry.output.artifacts
@@ -131,8 +136,7 @@ function TranscriptRows({
                   ) : null}
                 </BubbleContent>
               </Bubble>
-              {onResubmit && entry.event.kind === "app-request" &&
-                entry.output.status !== "pending" && entry.output.status !== "running" && (
+              {onResubmit && entry.event.kind === "app-request" && !unsettled?.has(entry.id) && (
                   <MessageResubmission key={entry.id} text={text} disabled={resubmitDisabled}
                     maxMessageLength={maxMessageLength} onResubmit={(input) => onResubmit(entry, input)} />
                 )}
@@ -170,6 +174,32 @@ function TranscriptRows({
     )
     return inScroller ? <MessageScroller.Item key={entry.id} messageId={entry.id}>{turn}</MessageScroller.Item> : turn
   })
+}
+
+function unsettledExecutions(entries: readonly AgentConversationEntry[], inputRequests: readonly AgentChatInputRequest[] = []) {
+  const blocked = new Set(inputRequests.filter(({ request }) => request.status === "pending").map(({ executionId }) => executionId))
+  const sources = new Map<string, string>()
+  for (const { id, output } of entries) {
+    if (output.status === "pending" || output.status === "running" || output.reason === "runtime_outcome_unknown") {
+      blocked.add(id)
+    }
+    for (const request of output.input_requests ?? []) {
+      if (request.continuation_execution_id) sources.set(request.continuation_execution_id, id)
+      const effect = request.tool_effect?.status
+      if ((request.status === "pending" && output.status === "completed") ||
+        effect === "queued" || effect === "dispatching" || effect === "ambiguous") {
+        blocked.add(id)
+      }
+    }
+  }
+  for (const id of [...blocked]) {
+    let source = sources.get(id)
+    while (source && !blocked.has(source)) {
+      blocked.add(source)
+      source = sources.get(source)
+    }
+  }
+  return blocked
 }
 
 function MessageResubmission({ text, disabled, maxMessageLength, onResubmit }: {
@@ -417,6 +447,7 @@ export function AgentChat({ agent, entries, emptyState, renderEvent, renderReply
                 onResubmit={closed ? undefined : onResubmit}
                 maxMessageLength={maxMessageLength}
                 resubmitDisabled={sendDisabled || Boolean(active)}
+                inputRequests={inputRequests}
                 inScroller />
               {inputRequests?.map(({ executionId, request }) => (
                 <MessageScroller.Item key={request.id} messageId={`input:${request.id}`}>

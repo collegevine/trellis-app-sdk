@@ -1,7 +1,7 @@
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
-import { AgentComposer, AgentTranscript } from "./agent-ui.js"
+import { AgentChat, AgentComposer, AgentTranscript } from "./agent-ui.js"
 import { AgentInputCard } from "./agent-ui-input.js"
 import type { AgentConversationEntry, AgentInputRequestSummary } from "./agents.js"
 
@@ -106,6 +106,60 @@ describe("AgentTranscript restored history", () => {
       { text: "Edit message", disabled: false },
       { text: "Resend message", disabled: false }
     ])
+  })
+
+  it.each(["pending input", "ambiguous effect", "unknown runtime outcome"])(
+    "hides edit and resend when a continuation has %s",
+    (condition) => {
+      const message = restoredDecision("question", "answered")
+      message.id = "completed-message"
+      message.event = { id: "message", kind: "app-request", text: "Synthetic enrollment question" }
+      message.output.input_requests = [{
+        id: "input-request", kind: "question", status: "resolved", continuation_execution_id: "continuation"
+      }]
+      const continuation = restoredDecision("question", "answered")
+      if (condition === "pending input") {
+        continuation.output.input_requests = [{ id: "approval", kind: "tool_approval", status: "pending" }]
+      } else if (condition === "ambiguous effect") {
+        continuation.output.input_requests = [{
+          id: "approval", kind: "tool_approval", status: "resolved", tool_effect: { id: "effect", status: "ambiguous" }
+        }]
+      } else {
+        continuation.output = { status: "failed", reason: "runtime_outcome_unknown" }
+      }
+      const later = {
+        ...message, id: "settled-message",
+        event: { ...message.event, text: "A separate settled turn" },
+        output: { status: "completed" as const }
+      }
+      const markup = renderToStaticMarkup(createElement(AgentTranscript, {
+        entries: [message, continuation, later], onResubmit: vi.fn()
+      }))
+      expect(suggestionButtons(markup)).toEqual([
+        { text: "Edit message", disabled: false },
+        { text: "Resend message", disabled: false }
+      ])
+      expect(markup.indexOf("Resend message")).toBeGreaterThan(markup.indexOf("A separate settled turn"))
+    }
+  )
+
+  it("uses pending input cards even before output history is refreshed", () => {
+    const message = restoredDecision("question", "answered")
+    message.event = { id: "message", kind: "app-request", text: "Synthetic enrollment question" }
+    const markup = renderToStaticMarkup(createElement(AgentChat, {
+      agent: { name: "Enrollment" },
+      entries: [message],
+      inputRequests: [{
+        executionId: message.id,
+        request: {
+          id: "approval", kind: "tool_approval", status: "pending", tool_approval: { tool_name: "Read", arguments: {} }
+        }
+      }],
+      onSend: vi.fn(), onRespond: vi.fn(), onResubmit: vi.fn()
+    }))
+    expect(markup).toContain("Tool approval requested")
+    expect(markup).not.toContain("Edit message")
+    expect(markup).not.toContain("Resend message")
   })
 })
 
