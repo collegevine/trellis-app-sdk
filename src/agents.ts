@@ -5,6 +5,7 @@ import {
   requestNoContent,
   requestRaw,
   requireAuthenticatedMode,
+  requireSameOriginRequest,
   TrellisAppApiError
 } from "./http.js"
 import { parseAgentExecutionStreamGrant, type AgentExecutionStreamGrant } from "./agent-stream.js"
@@ -15,6 +16,11 @@ const OPERATION = "Agent conversations"
 const MAX_ARTIFACT_BYTES = 10 * 1024 * 1024
 const ATTACHMENT_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 const ARTIFACT_ATTACHMENT = /^attachment; filename\*?=[ -~]+$/
+
+function requireAgentAction(): void {
+  requireAuthenticatedMode(OPERATION)
+  requireSameOriginRequest()
+}
 
 export type AgentExecutionTier = "cv-low" | "cv-mid" | "cv-high"
 
@@ -232,7 +238,7 @@ export async function submitAgentExecution(
   conversationId: string,
   { text, idempotencyKey, attachmentIds, tier }: SubmitAgentExecutionInput
 ): Promise<AgentExecutionReceipt> {
-  requireAuthenticatedMode(OPERATION)
+  requireAgentAction()
   validateIdempotencyKey(idempotencyKey)
   if (attachmentIds) {
     if (attachmentIds.length > MAX_TURN_ATTACHMENTS || new Set(attachmentIds).size !== attachmentIds.length) {
@@ -258,7 +264,7 @@ export async function uploadAgentAttachment(
   conversationId: string,
   { attachmentId, filename, contentType, bytes }: UploadAgentAttachmentInput
 ): Promise<AgentAttachmentReference> {
-  requireAuthenticatedMode(OPERATION)
+  requireAgentAction()
   validateAttachmentId(attachmentId)
   if (bytes.byteLength === 0 || bytes.byteLength > MAX_INPUT_ATTACHMENT_BYTES) {
     throw new TrellisAppApiError("An agent attachment must contain between 1 byte and 10 MiB", 400, { error: "invalid_request" })
@@ -283,7 +289,7 @@ export async function resubmitAgentExecution(
   executionId: string,
   { historyId, idempotencyKey, mode, text }: AgentExecutionResubmission
 ): Promise<AgentExecutionReceipt> {
-  requireAuthenticatedMode(OPERATION)
+  requireAgentAction()
   validateIdempotencyKey(idempotencyKey)
   if (mode === "edit") {
     if (typeof text !== "string" || !text.trim() || text.includes("\0") || [...text].length > 16_384) {
@@ -319,7 +325,7 @@ export async function createAgentExecutionStreamGrant(
   executionId: string,
   { historyId, signal }: AgentHistorySelection & { signal?: AbortSignal }
 ): Promise<AgentExecutionStreamGrant> {
-  requireAuthenticatedMode(OPERATION)
+  requireAgentAction()
   const data = await request<unknown>(`${executionPath(conversationId, executionId)}/stream-grant${historyQuery(historyId)}`, {
     method: "POST", signal, redirect: "error"
   })
@@ -357,23 +363,73 @@ export async function downloadAgentArtifact(
   const response = await requestAttachment(path, signal)
   const disposition = response.headers.get("Content-Disposition")
   const length = response.headers.get("Content-Length")
+  // Fetch decodes compressed responses but preserves their original headers.
+  const isEncoded = (response.headers.get("Content-Encoding") ?? "identity").toLowerCase() !== "identity"
+  const expectedBytes = length !== null && !isEncoded ? Number(length) : undefined
   if (
     response.status !== 200 || response.headers.get("Content-Type") !== "application/octet-stream" ||
     !disposition || !ARTIFACT_ATTACHMENT.test(disposition) ||
-    !length || !/^[0-9]{1,8}$/.test(length) || Number(length) > MAX_ARTIFACT_BYTES
+    (length !== null && !/^[0-9]+$/.test(length)) ||
+    (expectedBytes !== undefined && expectedBytes > MAX_ARTIFACT_BYTES)
   ) {
-    await response.body?.cancel()
-    throw new TrellisAppApiError("Trellis App API returned an invalid attachment", 502, { error: "invalid_artifact_download" })
+    await response.body?.cancel().catch(() => {})
+    throw invalidArtifactDownload()
   }
-  return new Response(response.body, {
+  const bounded = boundArtifactBody(response.body, expectedBytes)
+  // Stream identity responses with a verified header. Buffer only when we
+  // need to determine the decoded size before committing a response.
+  const attachment = expectedBytes === undefined
+    ? await bufferArtifactBody(bounded, signal)
+    : { body: bounded, size: expectedBytes }
+  return new Response(attachment.body, {
     headers: {
       "Content-Type": "application/octet-stream",
       "Content-Disposition": disposition,
-      "Content-Length": length,
-      "Cache-Control": "private, no-store",
+      "Content-Length": String(attachment.size),
+      "Cache-Control": "private, no-store, no-transform",
       "X-Content-Type-Options": "nosniff"
     }
   })
+}
+
+function boundArtifactBody(
+  body: ReadableStream<Uint8Array> | null,
+  expectedBytes: number | undefined
+): ReadableStream<Uint8Array> | null {
+  if (body === null) {
+    if (expectedBytes) throw invalidArtifactDownload()
+    return null
+  }
+
+  const limit = expectedBytes ?? MAX_ARTIFACT_BYTES
+  let size = 0
+  return body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      size += chunk.byteLength
+      if (size > limit) throw invalidArtifactDownload()
+      controller.enqueue(chunk)
+    },
+    flush() {
+      if (expectedBytes !== undefined && size !== expectedBytes) throw invalidArtifactDownload()
+    }
+  }))
+}
+
+async function bufferArtifactBody(
+  body: ReadableStream<Uint8Array> | null,
+  signal: AbortSignal | undefined
+): Promise<{ body: ArrayBuffer; size: number }> {
+  try {
+    const bytes = await new Response(body).arrayBuffer()
+    return { body: bytes, size: bytes.byteLength }
+  } catch (error) {
+    if (signal?.aborted || error instanceof TrellisAppApiError) throw error
+    throw invalidArtifactDownload()
+  }
+}
+
+function invalidArtifactDownload(): TrellisAppApiError {
+  return new TrellisAppApiError("Trellis App API returned an invalid attachment", 502, { error: "invalid_artifact_download" })
 }
 
 /** List an execution's typed questions and tool approvals, including resolved inputs. Server-only. */
@@ -404,7 +460,7 @@ export async function respondToAgentInputRequest(
   response: AgentInputDecision,
   { historyId }: AgentHistorySelection
 ): Promise<AgentInputRequest> {
-  requireAuthenticatedMode(OPERATION)
+  requireAgentAction()
   return request<AgentInputRequest>(
     `${executionPath(conversationId, executionId)}/user-input-requests/${pathId(requestId)}/response${historyQuery(historyId)}`,
     { method: "PUT", body: { response } }
@@ -417,7 +473,7 @@ export async function cancelAgentExecution(
   executionId: string,
   { historyId }: AgentHistorySelection
 ): Promise<void> {
-  requireAuthenticatedMode(OPERATION)
+  requireAgentAction()
   return requestNoContent(
     `${executionPath(conversationId, executionId)}/cancel${historyQuery(historyId)}`,
     { method: "POST" }
@@ -429,7 +485,7 @@ export async function closeAgentConversation(
   conversationId: string,
   { historyId }: AgentHistorySelection
 ): Promise<void> {
-  requireAuthenticatedMode(OPERATION)
+  requireAgentAction()
   return requestNoContent(`${conversationPath(conversationId)}/close${historyQuery(historyId)}`, {
     method: "POST"
   })
@@ -443,7 +499,7 @@ export async function resetAgentConversationSandbox(
   conversationId: string,
   { historyId, idempotencyKey }: AgentHistorySelection & { idempotencyKey: string }
 ): Promise<void> {
-  requireAuthenticatedMode(OPERATION)
+  requireAgentAction()
   validateIdempotencyKey(idempotencyKey)
   return requestNoContent(`${conversationPath(conversationId)}/sandbox/reset${historyQuery(historyId)}`, {
     method: "POST",
