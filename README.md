@@ -683,10 +683,10 @@ separate reset request.
 
 ### Agent UI Kit
 
-Import the React 19 kit from `@collegevine/trellis-app-sdk/agent-ui`. It
-uses [shadcn AI Elements](https://ui.shadcn.com/docs/ai-elements) for the
-transcript, composer, and tool approvals. `AgentCard` provides an agent entry
-point and `AgentChat` works in a panel or full-page chat. Compose your own
+Import the React 19 kit from `@collegevine/trellis-app-sdk/agent-ui`. The kit
+uses shadcn React primitives for its transcript, composer, and tool approvals.
+`AgentCard` provides an agent entry point and `AgentChat` works in a panel or
+full-page chat. Compose your own
 layout with `AgentTranscript`, `AgentComposer`, and `AgentInputCard`.
 Import the stylesheet for scoped defaults that pick up the app's shadcn theme
 variables. The stylesheet works in apps that use plain CSS as well as Tailwind.
@@ -710,10 +710,11 @@ import "@collegevine/trellis-app-sdk/agent-ui.css"
 ```
 
 Pass `entries` in chronological order. SDK history pages arrive newest first,
-so reverse each page before prepending it to the transcript. Load the typed
-details for pending requests and pass them as `{ executionId, request }`.
-After responding, refresh that request and open a stream for any continuation
-with the same `history_id`. Use a React `key` based on the conversation when
+so reverse each page before prepending it to the transcript. Pass typed input
+details as `{ executionId, request }`. Keep resolved requests that link to
+continuations or have unsettled tool effects until history contains those
+details. After responding, refresh the request and open a stream for any
+continuation with the same `history_id`. Use a React `key` based on the conversation when
 one panel switches between chats to reset the draft and local form state.
 
 The app owns its endpoints, conversation IDs, idempotency keys, history,

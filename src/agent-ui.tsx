@@ -3,7 +3,7 @@
 import { MessageScroller } from "@shadcn/react/message-scroller"
 import { useEffect, useId, useRef, useState } from "react"
 import type { ChangeEvent, FormEvent, KeyboardEvent, ReactNode } from "react"
-import type { AgentArtifactReference, AgentAttachmentReference, AgentConversationEntry, AgentExecutionStatus, AgentExecutionTier, AgentInputDecision, AgentInputRequest, AgentInputResponse } from "./agents.js"
+import type { AgentArtifactReference, AgentAttachmentReference, AgentConversationEntry, AgentExecutionStatus, AgentExecutionTier, AgentInputDecision, AgentInputRequest, AgentInputRequestSummary, AgentInputResponse } from "./agents.js"
 import {
   Bubble, BubbleContent, Button, InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea,
   Message, MessageContent
@@ -177,19 +177,30 @@ function TranscriptRows({
 }
 
 function unsettledExecutions(entries: readonly AgentConversationEntry[], inputRequests: readonly AgentChatInputRequest[] = []) {
-  const blocked = new Set(inputRequests.filter(({ request }) => request.status === "pending").map(({ executionId }) => executionId))
+  const blocked = new Set<string>()
   const sources = new Map<string, string>()
+  const requests = new Map<string, {
+    executionId: string
+    request: AgentInputRequestSummary
+    blocksWhenPending: boolean
+  }>()
   for (const { id, output } of entries) {
     if (output.status === "pending" || output.status === "running" || output.reason === "runtime_outcome_unknown") {
       blocked.add(id)
     }
     for (const request of output.input_requests ?? []) {
-      if (request.continuation_execution_id) sources.set(request.continuation_execution_id, id)
-      const effect = request.tool_effect?.status
-      if ((request.status === "pending" && output.status === "completed") ||
-        effect === "queued" || effect === "dispatching" || effect === "ambiguous") {
-        blocked.add(id)
-      }
+      requests.set(request.id, { executionId: id, request, blocksWhenPending: output.status === "completed" })
+    }
+  }
+  for (const { executionId, request } of inputRequests) {
+    requests.set(request.id, { executionId, request, blocksWhenPending: true })
+  }
+  for (const { executionId, request, blocksWhenPending } of requests.values()) {
+    if (request.continuation_execution_id) sources.set(request.continuation_execution_id, executionId)
+    const effect = request.tool_effect?.status
+    if ((blocksWhenPending && request.status === "pending") ||
+      effect === "queued" || effect === "dispatching" || effect === "ambiguous") {
+      blocked.add(executionId)
     }
   }
   for (const id of [...blocked]) {
@@ -217,7 +228,7 @@ function MessageResubmission({ text, disabled, maxMessageLength, onResubmit }: {
 
   async function submit(input: AgentMessageResubmission) {
     if (unavailable) return
-    if (await action.run(() => onResubmit(input), "Couldn't resubmit the message. Try again.")) setDraft(undefined)
+    if (await action.run(() => onResubmit(input), "Couldn't resubmit this message.")) setDraft(undefined)
   }
 
   return (

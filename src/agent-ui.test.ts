@@ -1,6 +1,7 @@
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
+import type { AgentChatInputRequest } from "./agent-ui.js"
 import { AgentChat, AgentComposer, AgentTranscript } from "./agent-ui.js"
 import { AgentInputCard } from "./agent-ui-input.js"
 import type { AgentConversationEntry, AgentInputRequestSummary } from "./agents.js"
@@ -160,6 +161,46 @@ describe("AgentTranscript restored history", () => {
     expect(markup).toContain("Tool approval requested")
     expect(markup).not.toContain("Edit message")
     expect(markup).not.toContain("Resend message")
+  })
+
+  it.each([
+    { effect: "queued", awaitingAnswer: false, canResubmit: false },
+    { effect: "succeeded", awaitingAnswer: true, canResubmit: false },
+    { effect: "succeeded", awaitingAnswer: false, canResubmit: true }
+  ] as const)("uses live tool effects and links for resubmission with %j", ({ effect, awaitingAnswer, canResubmit }) => {
+    const message: AgentConversationEntry = {
+      id: "source",
+      accepted_at: "2026-12-02T18:00:00Z",
+      event: { id: "message", kind: "app-request", text: "Synthetic enrollment question" },
+      output: { status: "completed" }
+    }
+    if (canResubmit) {
+      message.output.input_requests = [{
+        id: "approval", kind: "tool_approval", status: "resolved", tool_effect: { id: "effect", status: "queued" }
+      }]
+    }
+    const continuation = restoredDecision("tool_approval", "approved")
+    const inputRequests: AgentChatInputRequest[] = [{
+      executionId: message.id,
+      request: {
+        id: "approval", kind: "tool_approval", status: "resolved",
+        tool_approval: { tool_name: "Read", arguments: {} },
+        continuation_execution_id: continuation.id,
+        tool_effect: { id: "effect", status: effect }
+      }
+    }]
+    if (awaitingAnswer) {
+      inputRequests.push({
+        executionId: continuation.id,
+        request: { id: "question", kind: "question", status: "pending", question: { questions: [] } }
+      })
+    }
+    const markup = renderToStaticMarkup(createElement(AgentChat, {
+      agent: { name: "Enrollment" }, entries: [message, continuation], inputRequests,
+      onSend: vi.fn(), onResubmit: vi.fn()
+    }))
+    expect(markup.includes("Edit message")).toBe(canResubmit)
+    expect(markup.includes("Resend message")).toBe(canResubmit)
   })
 })
 
