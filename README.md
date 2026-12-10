@@ -483,10 +483,10 @@ agent in the app's school. Rails pins the agent's published default revision
 when it reserves the deployment. Redeploying with the same agent keeps the pin,
 and rolling back restores the selected deployment's pin.
 
-Call the App's configured agent from a server loader or action. These functions
-require an authenticated deployment and a signed-in HQ operator authorized for
-the Apps Invoking Agents pilot. They use the existing signed session and
-deployment secret.
+Read conversations in a server loader or action. Submit turns and make other
+agent changes from a same-origin server action. The conversation API uses the
+deployment secret and the caller's signed session. Available tools follow the
+deployment and caller's permissions.
 
 ```ts
 import {
@@ -936,6 +936,10 @@ npm run test:e2e:segments
 The Rails test also posts a foreign `product_id` and expects Rails to ignore it.
 The SDK cannot send that field, so `src/missions.test.ts` checks that request
 bodies carry named inputs only.
+
+The SDK transport test uses a loopback HTTP server for compressed artifact
+downloads and action origins. Run it after building with
+`node --test e2e/agent-http-loopback.test.mjs`.
 
 The agent conversation suite exercises the SDK against the local Rails,
 Orchestrator, Docker Harness, and Trellis Tools pilot. Start the synthetic

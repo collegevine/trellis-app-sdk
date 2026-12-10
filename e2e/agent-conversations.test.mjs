@@ -135,9 +135,7 @@ async function checkPagedHistory(asOperator, conversationId, binding, expectedOr
   }
 }
 
-async function checkApprovalDecisions(asOperator, conversationId, executionId, binding) {
-  const seeder = process.env.APP_AGENT_CONVERSATION_APPROVAL_SEEDER
-  if (!seeder) return []
+async function checkApprovalDecisions(asOperator, conversationId, executionId, binding, seeder) {
   execFileSync(seeder, [executionId], { timeout: 9_000, stdio: "pipe" })
 
   const requests = await asOperator(
@@ -172,7 +170,7 @@ async function checkApprovalDecisions(asOperator, conversationId, executionId, b
   return continuationIds
 }
 
-async function checkActiveCancellation(asOperator, conversationId, submit, binding) {
+async function checkActiveCancellation(t, asOperator, conversationId, submit, binding) {
   const readyPath = process.env.APP_AGENT_CONVERSATION_CANCEL_READY
   const startedAt = Date.now()
   const receipt = await submit("QA_CANCEL_TURN")
@@ -188,7 +186,13 @@ async function checkActiveCancellation(asOperator, conversationId, submit, bindi
     { timeoutMs: TURN_TIMEOUT_MS, message: "Expected a running agent to cancel" }
   )
 
-  const approvalContinuationIds = await checkApprovalDecisions(asOperator, conversationId, executionId, binding)
+  const seeder = process.env.APP_AGENT_CONVERSATION_APPROVAL_SEEDER
+  let approvalContinuationIds = []
+  await t.test("accepts and rejects tool approval requests", {
+    skip: seeder ? false : "Set APP_AGENT_CONVERSATION_APPROVAL_SEEDER to exercise approval decisions"
+  }, async () => {
+    approvalContinuationIds = await checkApprovalDecisions(asOperator, conversationId, executionId, binding, seeder)
+  })
   const cancel = () => asOperator(() => sdk.cancelAgentExecution(conversationId, executionId, binding))
   assert.equal(await cancel(), undefined)
   assert.equal(await cancel(), undefined)
@@ -198,7 +202,7 @@ async function checkActiveCancellation(asOperator, conversationId, submit, bindi
 
 test("an app signs in and drives a protected agent conversation end to end", {
   timeout: 180_000
-}, async () => {
+}, async (t) => {
   const asOperator = operatorFixture()
   const conversationId = `sdk-agent-${randomUUID()}`
   const history = (options) => asOperator(() => sdk.getAgentConversationHistory(conversationId, options))
@@ -248,7 +252,7 @@ test("an app signs in and drives a protected agent conversation end to end", {
   await checkPagedHistory(asOperator, conversationId, binding, [continuationId, question.id, first.id])
 
   const { canceledId, approvalContinuationIds } = await checkActiveCancellation(
-    asOperator, conversationId, submit, binding
+    t, asOperator, conversationId, submit, binding
   )
   const close = () => asOperator(() => sdk.closeAgentConversation(conversationId, binding))
   assert.equal(await close(), undefined)
