@@ -269,12 +269,12 @@ describe("agent artifact downloads", () => {
     expect(cancel).toHaveBeenCalledOnce()
   })
 
-  it("rejects a streamed identity body that exceeds its declared length", async () => {
+  it.each(["2", "5"])("rejects a streamed identity body whose actual length differs from %s", async (declaredLength) => {
     fetchMock.mockResolvedValue(new Response("abc", {
       headers: {
         "Content-Type": "application/octet-stream",
         "Content-Disposition": disposition,
-        "Content-Length": "2"
+        "Content-Length": declaredLength
       }
     }))
 
