@@ -58,6 +58,47 @@ export { getConstituentProperties } from "./constituent-properties.js"
 export type { ConstituentProperties } from "./constituent-properties.js"
 
 export {
+  cancelAgentExecution,
+  closeAgentConversation,
+  createAgentExecutionStreamGrant,
+  downloadAgentArtifact,
+  getAgentConversationHistory,
+  getAgentExecution,
+  listAgentInputRequests,
+  resetAgentConversationSandbox,
+  respondToAgentInputRequest,
+  resubmitAgentExecution,
+  submitAgentExecution,
+  uploadAgentAttachment
+} from "./agents.js"
+export type {
+  AgentArtifactReference,
+  AgentAttachmentReference,
+  AgentConversationEntry,
+  AgentConversationHistory,
+  AgentConversationHistoryOptions,
+  AgentExecution,
+  AgentExecutionReceipt,
+  AgentExecutionResubmission,
+  AgentExecutionStatus,
+  AgentHistorySelection,
+  AgentInputKind,
+  AgentInputRequest,
+  AgentInputRequestSummary,
+  AgentInputDecision,
+  AgentInputResponse,
+  AgentInputStatus,
+  AgentPendingInputRequest,
+  AgentQuestion,
+  AgentToolEffect,
+  AgentToolProgress,
+  AgentWidget,
+  SubmitAgentExecutionInput,
+  UploadAgentAttachmentInput
+} from "./agents.js"
+export type { AgentExecutionStreamGrant } from "./agent-stream.js"
+
+export {
   cancelTask,
   createTask,
   getTask,

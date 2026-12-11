@@ -59,15 +59,14 @@ export interface ApiCallLog extends AppLogLine {
   durationMs: number
 }
 
-// Every Trellis App API call the SDK makes passes through here, which is what
-// lets one wrapper log all of them. The call itself is untouched: the response
-// is returned and a failure rethrown exactly as `fetch` produced it, so logging
-// can never change what the caller sees.
+// Trellis App API calls use credentials scoped to the configured API origin.
+// Reject redirects centrally so JSON, raw uploads, and token exchanges have the
+// same policy. Log each response or Fetch failure without changing its outcome.
 export async function loggedApiFetch(url: string, init: RequestInit): Promise<Response> {
   const startedAt = Date.now()
 
   try {
-    const response = await fetch(url, init)
+    const response = await fetch(url, { ...init, redirect: "error" })
     safeEmit(url, init, startedAt, { status: response.status })
     return response
   } catch (failure) {

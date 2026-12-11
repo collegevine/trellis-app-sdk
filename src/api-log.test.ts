@@ -107,7 +107,7 @@ describe("API call logging", () => {
               name: STATE_COOKIE,
               value: state,
               maxAgeSeconds: 600
-            }).split(";")[0]
+            }).split(";")[0]!
           }
         }
       )

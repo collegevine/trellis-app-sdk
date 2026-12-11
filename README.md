@@ -4,8 +4,8 @@ Server-side SDK for Trellis Apps. Calls the Trellis App API on your
 behalf, transparently switching between two authentication modes
 chosen at deploy time.
 
-This package is server-only. Credentials must never be exposed to the
-browser.
+The package root is server-only. Use `/client` from
+browser code. Keep credentials and SDK API calls in your server routes.
 
 ## API reference
 
@@ -476,6 +476,205 @@ new time has to be after each file's last write and at most 365 days after the
 last write; when it's outside that range for any one file, the whole operation
 is aborted.
 
+### Agent conversations
+
+Set `config_values.CHAT_AGENT_ID` in `deploy_app` to the UUID of an Orchestrator
+agent in the app's school. Rails pins the agent's published default revision
+when it reserves the deployment. Redeploying with the same agent keeps the pin,
+and rolling back restores the selected deployment's pin.
+
+Read conversations in a server loader or action. Submit turns and make other
+agent changes from a same-origin server action. The conversation API uses the
+deployment secret and the caller's signed session. Available tools follow the
+deployment and caller's permissions.
+
+```ts
+import {
+  getAgentConversationHistory,
+  submitAgentExecution
+} from "@collegevine/trellis-app-sdk"
+
+const receipt = await submitAgentExecution(conversationId, {
+  text: "Summarize the rows for this term.",
+  idempotencyKey: turnId
+})
+
+const selection = { historyId: receipt.history_id }
+const history = await getAgentConversationHistory(conversationId, { ...selection, limit: 20 })
+```
+
+### Attach a file to an agent turn
+
+From your authenticated app server route, call `uploadAgentAttachment` with
+the file bytes and a stable, caller-generated UUID. The file is scoped to that
+operator's current conversation. Submit its returned ID with the turn. On a
+retry, reuse the upload UUID with the same bytes and metadata, and keep the
+same ordered attachment IDs on the turn's idempotency key.
+
+```ts
+import { submitAgentExecution, uploadAgentAttachment } from "@collegevine/trellis-app-sdk"
+
+const file = await uploadAgentAttachment(conversationId, {
+  attachmentId: crypto.randomUUID(),
+  filename: "synthetic-census.csv",
+  contentType: "text/csv",
+  bytes: new TextEncoder().encode("term,count\n2027,19\n")
+})
+await submitAgentExecution(conversationId, {
+  text: "What does the census say about enrollment?",
+  idempotencyKey: crypto.randomUUID(),
+  attachmentIds: [file.id]
+})
+```
+
+A hosted Lambda app cannot accept a direct browser binary request of that
+size. The synchronous invocation envelope is 6 MiB. Base64 and event
+metadata leave less than 4.5 MiB for file bytes. [AWS Lambda quotas](https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html)
+
+For larger supported files, stage the file from the browser with
+[`uploadFile`](#user-file-uploads). Send the staging key and metadata to an
+authenticated app route as JSON. In that route, verify that the key belongs
+to the signed-in operator and conversation using your app's private staging
+records. Resolve it with `fileUrl` and fetch the bytes on the server before
+registering the attachment. Reuse the staging record's attachment UUID on
+registration retries.
+
+```ts
+import { fileUrl, uploadAgentAttachment } from "@collegevine/trellis-app-sdk"
+
+// staged is your authorized staging record, scoped to this operator and chat.
+const object = await fetch(await fileUrl(staged.s3Key))
+if (!object.ok) throw new Error("Could not read the staged attachment.")
+
+const attachment = await uploadAgentAttachment(conversationId, {
+  attachmentId: staged.attachmentId,
+  filename: staged.filename,
+  contentType: staged.contentType,
+  bytes: new Uint8Array(await object.arrayBuffer())
+})
+// Pass attachment.id in the turn's attachmentIds.
+```
+
+A turn accepts up to five files totaling 10 MiB. The composer supports photos,
+PDFs, Word documents, spreadsheets, archives, and Unicode text or source files.
+The agent revision must allow `mcp__attachments__read_attachment` to read
+admitted files. Conversation history includes attachment names and media types.
+
+Keep the conversation ID for the chat and use a new idempotency key of 1–128
+visible ASCII characters for each turn. Retry the same text with the same key.
+If the API returns `429`,
+`TrellisAppApiError.retryAfter` carries its `Retry-After` header when present.
+
+Use `resubmitAgentExecution(conversationId, executionId, options)` for a
+deliberate new turn based on a terminal chat execution in the selected history.
+Pass `mode: "resend"` to reuse the original text, or `mode: "edit"` with
+replacement `text`. Both preserve the authorized attachments. Use a new
+idempotency key for a new resubmission and reuse that key if the same request
+fails in transit. The original execution stays in history. New entries expose
+`event.resubmission.source_execution_id` and `event.resubmission.mode`.
+
+The API rejects an active source or one with unresolved input, an ambiguous
+tool effect, or an unknown runtime outcome. Use the original submit key to
+recover a lost admission receipt.
+
+Call agent actions from same-origin POST, PUT, PATCH, or DELETE routes. The SDK
+checks the incoming request's Fetch Metadata or Origin headers before
+submitting, uploading, resubmitting, responding, cancelling, closing, resetting,
+or issuing a stream grant. The SDK throws a 403 error when a request lacks
+same-origin evidence or identifies another site or app. Preserve the original
+request URL, method, and headers if you use a custom server adapter.
+
+The browser can stream directly from Orchestrator while the app's existing
+session controls access. Expose a same-origin, authenticated POST that takes
+the execution and history handles. Return the grant JSON with `Cache-Control:
+no-store`. The grant expires quickly and authorizes a read of one execution.
+
+```ts
+import { createAgentExecutionStreamGrant } from "@collegevine/trellis-app-sdk"
+
+// Inside an authenticated app route for conversationId, executionId, and historyId.
+const grant = await createAgentExecutionStreamGrant(conversationId, executionId, {
+  historyId,
+  signal: request.signal
+})
+
+return Response.json(grant, { headers: { "Cache-Control": "no-store" } })
+```
+
+In the browser, keep the grant in memory. `openAgentExecutionStream` sends
+its token in the `Authorization` header. Allow the configured Orchestrator
+origin in the app's `connect-src` Content Security Policy, if the app sets one.
+
+```ts
+import { openAgentExecutionStream, readAgentExecutionEvents } from "@collegevine/trellis-app-sdk/client"
+
+const response = await openAgentExecutionStream(grant, { lastEventId, signal })
+if (response.status === 200 && response.body) {
+  for await (const event of readAgentExecutionEvents(response.body)) {
+    // Append output or reconcile the terminal result or input.
+    handleEvent(event)
+  }
+}
+```
+
+Append `output` preview text as it arrives. After a disconnect, request a
+fresh grant and resume from the last processed event ID in `lastEventId`.
+If Orchestrator rejects an expired grant with HTTP `401`, request a fresh
+grant once. If the app's grant route returns `401` or `403`, stop and restore
+the user's app session or access. Fetch the current input state
+with `listAgentInputRequests` when a `user_input_request` event arrives.
+Fetch the saved result with `getAgentExecution` on a terminal event or HTTP
+`204`. If the preview replay expires, the API sends HTTP `410` or a
+`replay_expired` event. Use the saved result and current input state, and
+reopen the stream without the expired cursor if the turn is still active.
+
+`getAgentExecution` reads the status once. The saved reply is available in
+`result.text` when the API returns it. The history page contains accepted
+events, saved output, and pending input summaries. Send `next_before` as
+`before` with the page's `history_id` to read older entries. Use
+`previous_history_id`, when provided, to read an older session in the same
+conversation.
+
+Explicitly published files appear in each history entry's `output.artifacts`.
+Pass the artifact ID and the same history handle to `downloadAgentArtifact`
+from an authenticated app route. The SDK returns a private binary attachment
+response that the route can return to the browser. Pass the app route's URL
+through the UI kit's `artifactHref` callback to link the saved file in chat.
+
+Rails and the SDK download endpoint accept files up to 10 MiB. The SDK's
+buffered AWS Lambda adapter base64-encodes binary bodies. Lambda's 6 MB
+response envelope limits these downloads to less than 4.5 MiB after encoding
+and headers. Serve larger files through a server route that can deliver the
+full binary attachment. [AWS Lambda quotas](https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html)
+
+Use `respondToAgentInputRequest(conversationId, executionId, requestId,
+response, selection)` to answer or dismiss a question or to approve or deny a
+tool request. For `answered`, send an `answers` object with one string value
+per question ID. An identical retry under the same authorization grant
+returns the recorded response. If Rails returns `409` with
+`conversation_grant_changed`, read the original request with
+`listAgentInputRequests` to check whether the response was recorded. Stream any
+returned `continuation_execution_id` with the same history selection.
+A tool request with `tool_approval.confirmation_required` needs a separate review
+step. Send `{ outcome: "confirmed" }` after explicit confirmation. The saved
+response is `approved`, and the chat UI offers this review step automatically.
+An approved tool request can also include a stable `tool_effect.id`. Its status
+tracks the attempted tool invocation separately from the decision. For example,
+an approved request can have an `ambiguous` effect when execution could not be
+confirmed. Read the input request or conversation history for the latest status.
+
+While a turn runs, `tool_progress` frames report a public tool ID, name, and
+status. Saved widgets are available through `result.widgets` and
+`output.widgets` after completion.
+`cancelAgentExecution(conversationId, executionId, selection)`
+cancels a turn. `closeAgentConversation(conversationId, selection)` closes the
+selected session and keeps its history readable.
+
+Use `resetAgentConversationSandbox(conversationId, { historyId, idempotencyKey })`
+to replace the sandbox while keeping the selected session, history, and saved
+context. Reuse the key for a retry of the same reset. Generate a new key for a
+separate reset request.
+
 ### Tasks
 
 Tasks are instructions an agent carries out for the constituents its filters
@@ -689,3 +888,23 @@ npm run test:e2e:segments
 The Rails test also posts a foreign `product_id` and expects Rails to ignore it.
 The SDK cannot send that field, so `src/missions.test.ts` checks that request
 bodies carry named inputs only.
+
+The SDK transport test uses a loopback HTTP server for compressed artifact
+downloads and action origins. Run it after building with
+`node --test e2e/agent-http-loopback.test.mjs`.
+
+The agent conversation suite exercises the SDK against the local Rails,
+Orchestrator, Docker Harness, and Trellis Tools pilot. Start the synthetic
+pilot with the scripted model and point the test at its `fixture-public.json`.
+Keep `fixture-credentials.json` alongside it, outside the repository. The test
+requires the synthetic pilot school and a loopback Rails URL.
+
+```bash
+APP_AGENT_CONVERSATION_FIXTURE=/path/to/fixture-public.json npm run test:e2e:agents
+```
+
+Set `APP_AGENT_CONVERSATION_CANCEL_READY` to the scripted model's ready marker
+to confirm the model received the turn before cancellation. To exercise
+approval decisions, set `APP_AGENT_CONVERSATION_APPROVAL_SEEDER` to the local
+proposal seeder and `APPS_LOCAL_TEST_DATABASE_URL` to the disposable
+Orchestrator database it uses.
