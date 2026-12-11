@@ -4,7 +4,7 @@ import { createServer } from "node:http"
 import { test } from "node:test"
 import { gzipSync } from "node:zlib"
 
-import { downloadAgentArtifact, submitAgentExecution } from "../dist/agents.js"
+import { downloadAgentArtifact, submitAgentExecution, uploadAgentAttachment } from "../dist/agents.js"
 import { SESSION_COOKIE } from "../dist/auth/cookies.js"
 import { runWithRequest } from "../dist/context.js"
 import { signedCookieHeader } from "../dist/cookies.js"
@@ -14,8 +14,24 @@ test("agent HTTP transport bounds artifact downloads and checks action origins",
   const compressed = gzipSync(bytes)
   const oversized = gzipSync(Buffer.alloc(10 * 1024 * 1024 + 1, 0x78))
   let submissions = 0
+  let redirectResponses = 0
+  let redirectTargetRequests = 0
   const encodings = []
+  const redirectTarget = createServer((request, response) => {
+    redirectTargetRequests++
+    request.resume()
+    response.writeHead(204).end()
+  })
+  redirectTarget.listen(0, "127.0.0.1")
+  await once(redirectTarget, "listening")
+  t.after(() => closeServer(redirectTarget))
   const server = createServer((request, response) => {
+    if (request.url.split("/").includes("redirect-test")) {
+      redirectResponses++
+      request.resume()
+      response.writeHead(307, { Location: "http://127.0.0.1:" + redirectTarget.address().port }).end()
+      return
+    }
     if (request.method === "POST") {
       submissions++
       request.resume()
@@ -41,10 +57,7 @@ test("agent HTTP transport bounds artifact downloads and checks action origins",
   })
   server.listen(0, "127.0.0.1")
   await once(server, "listening")
-  t.after(() => {
-    server.closeAllConnections()
-    return new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
-  })
+  t.after(() => closeServer(server))
 
   process.env.TRELLIS_APP_AUTH_MODE = "authenticated"
   process.env.TRELLIS_APP_COOKIE_SIGNING_KEY = "ab".repeat(32)
@@ -88,4 +101,29 @@ test("agent HTTP transport bounds artifact downloads and checks action origins",
     assert.equal((await submit(app, "same-origin")).id, "execution")
     assert.equal(submissions, 1)
   })
+
+  await t.test("refuses redirects from credential-bearing JSON and raw upload calls", async () => {
+    const action = () => ({
+      request: new Request(app, {
+        method: "POST",
+        headers: { cookie, origin: app, "sec-fetch-site": "same-origin" }
+      })
+    })
+    await assert.rejects(runWithRequest(action(), () => submitAgentExecution(
+      "redirect-test", { text: "synthetic message", idempotencyKey: "redirect" }
+    )), TypeError)
+    await assert.rejects(runWithRequest(action(), () => uploadAgentAttachment(
+      "redirect-test", {
+        attachmentId: "f5a562c3-cf57-497e-87c2-9ca6752af591", filename: "report.txt",
+        contentType: "text/plain", bytes
+      }
+    )), TypeError)
+    assert.equal(redirectResponses, 2)
+    assert.equal(redirectTargetRequests, 0)
+  })
 })
+
+function closeServer(server) {
+  server.closeAllConnections()
+  return new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
+}
