@@ -22,8 +22,6 @@ function requireAgentAction(): void {
   requireSameOriginRequest()
 }
 
-export type AgentExecutionTier = "cv-low" | "cv-mid" | "cv-high"
-
 /** Text, attachment references, and the caller's idempotency key for one agent turn. */
 export interface SubmitAgentExecutionInput {
   /** Nonblank text, up to 16,384 characters. */
@@ -32,8 +30,6 @@ export interface SubmitAgentExecutionInput {
   idempotencyKey: string
   /** Up to five IDs from uploadAgentAttachment, in the same conversation. */
   attachmentIds?: readonly string[]
-  /** An enabled deployment tier. Omit it to use the deployment default. */
-  tier?: AgentExecutionTier
 }
 
 export interface AgentAttachmentReference {
@@ -236,7 +232,7 @@ export interface AgentConversationHistory {
  */
 export async function submitAgentExecution(
   conversationId: string,
-  { text, idempotencyKey, attachmentIds, tier }: SubmitAgentExecutionInput
+  { text, idempotencyKey, attachmentIds }: SubmitAgentExecutionInput
 ): Promise<AgentExecutionReceipt> {
   requireAgentAction()
   validateIdempotencyKey(idempotencyKey)
@@ -248,8 +244,7 @@ export async function submitAgentExecution(
   }
   const input = {
     text,
-    ...(attachmentIds?.length && { attachment_ids: attachmentIds }),
-    ...(tier !== undefined && { tier })
+    ...(attachmentIds?.length && { attachment_ids: attachmentIds })
   }
   return request<AgentExecutionReceipt>(`${conversationPath(conversationId)}/executions`, {
     method: "POST", body: { input }, idempotencyKey
@@ -327,7 +322,7 @@ export async function createAgentExecutionStreamGrant(
 ): Promise<AgentExecutionStreamGrant> {
   requireAgentAction()
   const data = await request<unknown>(`${executionPath(conversationId, executionId)}/stream-grant${historyQuery(historyId)}`, {
-    method: "POST", signal, redirect: "error"
+    method: "POST", signal
   })
   try {
     return parseAgentExecutionStreamGrant(data)

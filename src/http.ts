@@ -38,7 +38,6 @@ export interface RequestOptions {
   body?: unknown
   idempotencyKey?: string
   signal?: AbortSignal
-  redirect?: "error"
   // Authenticate as the deployment regardless of auth mode, for calls that
   // belong to the app rather than to the signed-in user.
   withDeploymentSecret?: boolean
@@ -94,7 +93,7 @@ export async function requestNoContent(
 }
 
 export async function requestAttachment(path: string, signal?: AbortSignal): Promise<Response> {
-  const response = await sendRequest(path, { signal, redirect: "error" }, "application/octet-stream", "identity")
+  const response = await sendRequest(path, { signal }, "application/octet-stream", "identity")
   await requireSuccess(response)
   return response
 }
@@ -119,8 +118,7 @@ function sendRequest(
     method: options.method ?? "GET",
     headers,
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-    ...(options.signal && { signal: options.signal }),
-    ...(options.redirect && { redirect: options.redirect })
+    ...(options.signal && { signal: options.signal })
   })
 }
 

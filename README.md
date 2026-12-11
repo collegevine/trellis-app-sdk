@@ -564,9 +564,6 @@ Keep the conversation ID for the chat and use a new idempotency key of 1–128
 visible ASCII characters for each turn. Retry the same text with the same key.
 If the API returns `429`,
 `TrellisAppApiError.retryAfter` carries its `Retry-After` header when present.
-Use `tier` to select a deployment-enabled `cv-low`, `cv-mid`, or `cv-high`
-revision for a turn. Omit it to use the deployment default. Tier changes keep
-the same conversation.
 
 Use `resubmitAgentExecution(conversationId, executionId, options)` for a
 deliberate new turn based on a terminal chat execution in the selected history.
