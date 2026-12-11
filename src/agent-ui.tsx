@@ -3,7 +3,7 @@
 import { MessageScroller } from "@shadcn/react/message-scroller"
 import { useEffect, useId, useRef, useState } from "react"
 import type { ChangeEvent, FormEvent, KeyboardEvent, ReactNode } from "react"
-import type { AgentArtifactReference, AgentAttachmentReference, AgentConversationEntry, AgentExecutionStatus, AgentExecutionTier, AgentInputDecision, AgentInputRequest, AgentInputRequestSummary, AgentInputResponse } from "./agents.js"
+import type { AgentArtifactReference, AgentAttachmentReference, AgentConversationEntry, AgentExecutionStatus, AgentInputDecision, AgentInputRequest, AgentInputRequestSummary, AgentInputResponse, AgentToolEffect } from "./agents.js"
 import {
   Bubble, BubbleContent, Button, InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea,
   Message, MessageContent
@@ -83,6 +83,8 @@ export interface AgentTranscriptProps {
   onWidgetPrompt?: (prompt: string, entry: AgentConversationEntry) => void
   /** Maximum Unicode code points in trimmed edits and, in AgentChat, new messages. */
   maxMessageLength?: number
+  /** Live input state the transcript uses to decide whether Edit and Resend are safe to offer. */
+  inputRequests?: readonly AgentChatInputRequest[]
   /** Starts a new turn after the source message and its continuations have settled. */
   onResubmit?: (entry: AgentConversationEntry, input: AgentMessageResubmission) => void | Promise<void>
 }
@@ -90,21 +92,22 @@ export interface AgentTranscriptProps {
 export type AgentMessageResubmission = { mode: "resend" } | { mode: "edit"; text: string }
 
 /** Render accepted events and their saved output. */
-export function AgentTranscript(props: AgentTranscriptProps) {
+export function AgentTranscript({ inputRequests, ...props }: AgentTranscriptProps) {
+  const { unsettled } = transcriptInputState(props.entries, inputRequests)
   return (
     <div className="trellis-agent-transcript" role="log" aria-label="Conversation">
-      <TranscriptRows {...props} />
+      <TranscriptRows {...props} unsettled={unsettled} />
     </div>
   )
 }
 
 function TranscriptRows({
   entries, emptyState = "Start a conversation with this agent.", renderEvent, renderReply, artifactHref, onWidgetPrompt, onResubmit,
-  maxMessageLength = DEFAULT_MESSAGE_LIMIT, inScroller, resubmitDisabled, inputRequests
-}: AgentTranscriptProps & {
+  maxMessageLength = DEFAULT_MESSAGE_LIMIT, inScroller, resubmitDisabled, unsettled
+}: Omit<AgentTranscriptProps, "inputRequests"> & {
   inScroller?: boolean
   resubmitDisabled?: boolean
-  inputRequests?: readonly AgentChatInputRequest[]
+  unsettled: ReadonlySet<string>
 }) {
   if (!entries.length) {
     return inScroller
@@ -112,7 +115,6 @@ function TranscriptRows({
       : <div className="trellis-agent-empty">{emptyState}</div>
   }
 
-  const unsettled = onResubmit ? unsettledExecutions(entries, inputRequests) : undefined
   return entries.map((entry) => {
     const text = userEventText(entry.event)
     const artifacts = entry.output.artifacts
@@ -136,7 +138,7 @@ function TranscriptRows({
                   ) : null}
                 </BubbleContent>
               </Bubble>
-              {onResubmit && entry.event.kind === "app-request" && !unsettled?.has(entry.id) && (
+              {onResubmit && entry.event.kind === "app-request" && !unsettled.has(entry.id) && (
                   <MessageResubmission key={entry.id} text={text} disabled={resubmitDisabled}
                     maxMessageLength={maxMessageLength} onResubmit={(input) => onResubmit(entry, input)} />
                 )}
@@ -176,7 +178,7 @@ function TranscriptRows({
   })
 }
 
-function unsettledExecutions(entries: readonly AgentConversationEntry[], inputRequests: readonly AgentChatInputRequest[] = []) {
+function transcriptInputState(entries: readonly AgentConversationEntry[], inputRequests: readonly AgentChatInputRequest[] = []) {
   const blocked = new Set<string>()
   const sources = new Map<string, string>()
   const requests = new Map<string, {
@@ -192,8 +194,42 @@ function unsettledExecutions(entries: readonly AgentConversationEntry[], inputRe
       requests.set(request.id, { executionId: id, request, blocksWhenPending: output.status === "completed" })
     }
   }
+  const cards = new Map<string, AgentChatInputRequest>()
+  const conflictingRequests = new Set<string>()
   for (const { executionId, request } of inputRequests) {
-    requests.set(request.id, { executionId, request, blocksWhenPending: true })
+    const saved = requests.get(request.id)
+    if (conflictingRequests.has(request.id) ||
+        (saved && (saved.executionId !== executionId || inputStatesConflict(saved.request, request)))) {
+      if (saved) blocked.add(saved.executionId)
+      blocked.add(executionId)
+      conflictingRequests.add(request.id)
+      cards.delete(request.id)
+      continue
+    }
+
+    // Live and history reads can complete out of order. Preserve what either
+    // read already established about an immutable decision or effect.
+    const status = saved && saved.request.status !== "pending" ? saved.request.status : request.status
+    const continuation = request.continuation_execution_id ?? saved?.request.continuation_execution_id
+    const effect = mergeToolEffect(saved?.request.tool_effect, request.kind === "tool_approval" ? request.tool_effect : undefined)
+    requests.set(request.id, {
+      executionId,
+      request: {
+        id: request.id, kind: request.kind, status, outcome: request.response?.outcome ?? saved?.request.outcome,
+        continuation_execution_id: continuation, tool_effect: effect
+      },
+      blocksWhenPending: true
+    })
+    const previousCard = cards.get(request.id)?.request
+    const candidate = status === request.status ? request : previousCard
+    if (candidate) {
+      const card = {
+        ...candidate,
+        response: candidate.response ?? previousCard?.response,
+        continuation_execution_id: continuation
+      }
+      cards.set(request.id, { executionId, request: card.kind === "tool_approval" ? { ...card, tool_effect: effect } : card })
+    }
   }
   for (const { executionId, request, blocksWhenPending } of requests.values()) {
     if (request.continuation_execution_id) sources.set(request.continuation_execution_id, executionId)
@@ -210,7 +246,25 @@ function unsettledExecutions(entries: readonly AgentConversationEntry[], inputRe
       source = sources.get(source)
     }
   }
-  return blocked
+  return { unsettled: blocked, cards: [...cards.values()] }
+}
+
+function inputStatesConflict(saved: AgentInputRequestSummary, live: AgentInputRequest): boolean {
+  const nextEffect = live.kind === "tool_approval" ? live.tool_effect : undefined
+  return saved.kind !== live.kind ||
+    (saved.status !== "pending" && live.status !== "pending" && saved.status !== live.status) ||
+    Boolean(saved.outcome && live.response && saved.outcome !== live.response.outcome) ||
+    Boolean(saved.continuation_execution_id && live.continuation_execution_id &&
+      saved.continuation_execution_id !== live.continuation_execution_id) ||
+    Boolean(saved.tool_effect && nextEffect && saved.tool_effect.id !== nextEffect.id)
+}
+
+function mergeToolEffect(saved: AgentToolEffect | undefined, live: AgentToolEffect | undefined) {
+  if (!saved || !live) return saved ?? live
+  if (live.status === "queued" || live.status === saved.status) return saved
+  if (saved.status === "queued" || saved.status === "dispatching") return live
+  if (live.status === "dispatching") return saved
+  return { id: saved.id, status: "ambiguous" } as const
 }
 
 function MessageResubmission({ text, disabled, maxMessageLength, onResubmit }: {
@@ -258,9 +312,7 @@ function MessageResubmission({ text, disabled, maxMessageLength, onResubmit }: {
 }
 
 export interface AgentComposerProps {
-  onSend: (text: string, attachments?: readonly AgentAttachmentReference[], tier?: AgentExecutionTier) => void | Promise<void>
-  /** The deployment's enabled alternatives. The default remains available. */
-  tiers?: readonly { value: AgentExecutionTier; label: string }[]
+  onSend: (text: string, attachments?: readonly AgentAttachmentReference[]) => void | Promise<void>
   /** Provide an authenticated app upload. It must return a file scoped to this conversation. */
   uploadAttachment?: (file: File) => Promise<AgentAttachmentReference>
   onStop?: () => void | Promise<void>
@@ -284,12 +336,11 @@ function fitsMessageLimit(text: string, limit: number) {
 }
 
 /** A text composer with explicit send and optional stop controls. */
-export function AgentComposer({ onSend, tiers, uploadAttachment, onStop, suggestions, disabled, sendDisabled, maxMessageLength = DEFAULT_MESSAGE_LIMIT, placeholder = "Ask the agent…", promptSuggestion }: AgentComposerProps) {
+export function AgentComposer({ onSend, uploadAttachment, onStop, suggestions, disabled, sendDisabled, maxMessageLength = DEFAULT_MESSAGE_LIMIT, placeholder = "Ask the agent…", promptSuggestion }: AgentComposerProps) {
   const labelId = useId()
   const limitId = `${labelId}-limit`
   const [draft, setDraft] = useState("")
   const [attachments, setAttachments] = useState<AgentAttachmentReference[]>([])
-  const [selectedTier, setSelectedTier] = useState("")
   const inputUpload = useRef<HTMLInputElement>(null)
   const uploadAction = useAction()
   const composerRef = useRef<HTMLTextAreaElement>(null)
@@ -304,16 +355,12 @@ export function AgentComposer({ onSend, tiers, uploadAttachment, onStop, suggest
   const draftText = draft.trim()
   const overLimit = !fitsMessageLimit(draftText, maxMessageLength)
   const canSendDraft = !blocked && draftText.length > 0 && !overLimit
-  const tier = tiers?.find(({ value }) => value === selectedTier)?.value
 
   async function send(text: string) {
     const submitted = text.trim()
     if (blocked || !submitted || !fitsMessageLimit(submitted, maxMessageLength)) return
     const sent = await sendAction.run(
-      () => {
-        if (tier) return onSend(submitted, attachments.length ? attachments : undefined, tier)
-        return attachments.length ? onSend(submitted, attachments) : onSend(submitted)
-      },
+      () => attachments.length ? onSend(submitted, attachments) : onSend(submitted),
       "Couldn't send the message. Try again."
     )
     if (sent) {
@@ -367,13 +414,6 @@ export function AgentComposer({ onSend, tiers, uploadAttachment, onStop, suggest
       <InputGroup className="trellis-agent-prompt">
         <InputGroupTextarea ref={composerRef} id={labelId} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={handleKey} placeholder={placeholder} disabled={disabled} rows={2} aria-invalid={overLimit || undefined} aria-describedby={overLimit ? limitId : undefined} />
         <InputGroupAddon align="block-end" className="trellis-agent-composer-actions">
-          {tiers?.length ? (
-            <select className="trellis-agent-tier" aria-label="Model tier" value={tier ?? ""} disabled={disabled}
-              onChange={(event) => setSelectedTier(event.currentTarget.value)}>
-              <option value="">Default</option>
-              {tiers.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
-            </select>
-          ) : null}
           {uploadAttachment && (
             <>
               <input ref={inputUpload} type="file" multiple hidden accept={AGENT_ATTACHMENT_ACCEPT} onChange={attach} />
@@ -411,7 +451,6 @@ export interface AgentChatInputRequest {
 export interface AgentChatProps extends AgentTranscriptProps {
   agent: AgentSummary
   onSend: AgentComposerProps["onSend"]
-  tiers?: AgentComposerProps["tiers"]
   /** Provide an authenticated app upload. It must return a file scoped to this conversation. */
   uploadAttachment?: (file: File) => Promise<AgentAttachmentReference>
   onCancel?: (executionId: string) => void | Promise<void>
@@ -419,7 +458,6 @@ export interface AgentChatProps extends AgentTranscriptProps {
   onLoadEarlier?: () => void | Promise<void>
   onClose?: () => void | Promise<void>
   onRespond?: (executionId: string, requestId: string, response: AgentInputDecision) => void | Promise<void>
-  inputRequests?: readonly AgentChatInputRequest[]
   suggestions?: readonly string[]
   /** Temporarily pause sends while the app loads conversation state. */
   sendDisabled?: boolean
@@ -430,11 +468,12 @@ export interface AgentChatProps extends AgentTranscriptProps {
 }
 
 /** A chat surface backed by app-owned state and server routes. */
-export function AgentChat({ agent, entries, emptyState, renderEvent, renderReply, artifactHref, onWidgetPrompt, onResubmit, inputRequests, suggestions, sendDisabled, maxMessageLength, closed, error, className, onSend, tiers, uploadAttachment, onCancel, onLoadEarlier, onClose, onRespond }: AgentChatProps) {
+export function AgentChat({ agent, entries, emptyState, renderEvent, renderReply, artifactHref, onWidgetPrompt, onResubmit, inputRequests, suggestions, sendDisabled, maxMessageLength, closed, error, className, onSend, uploadAttachment, onCancel, onLoadEarlier, onClose, onRespond }: AgentChatProps) {
   const titleId = useId()
   const controls = useAction()
   const [widgetDraft, setWidgetDraft] = useState<{ prompt: string; executionId: string }>()
   const active = entries.findLast(({ output }) => output.status === "pending" || output.status === "running")
+  const { unsettled, cards } = transcriptInputState(entries, inputRequests)
   return (
     <section className={chatClass("trellis-agent-chat", className)} aria-labelledby={titleId}>
       <header className="trellis-agent-chat-header">
@@ -458,9 +497,9 @@ export function AgentChat({ agent, entries, emptyState, renderEvent, renderReply
                 onResubmit={closed ? undefined : onResubmit}
                 maxMessageLength={maxMessageLength}
                 resubmitDisabled={sendDisabled || Boolean(active)}
-                inputRequests={inputRequests}
+                unsettled={unsettled}
                 inScroller />
-              {inputRequests?.map(({ executionId, request }) => (
+              {cards.map(({ executionId, request }) => (
                 <MessageScroller.Item key={request.id} messageId={`input:${request.id}`}>
                   <AgentInputCard request={request} disabled={closed || controls.pending} onRespond={onRespond ? (response) => onRespond(executionId, request.id, response) : undefined} />
                 </MessageScroller.Item>
@@ -474,7 +513,6 @@ export function AgentChat({ agent, entries, emptyState, renderEvent, renderReply
       {closed ? <p className="trellis-agent-closed" role="status">Conversation closed.</p> : (
         <AgentComposer
           onSend={onSend}
-          tiers={tiers}
           uploadAttachment={uploadAttachment}
           onStop={active && onCancel ? () => onCancel(active.id) : undefined}
           sendDisabled={sendDisabled || Boolean(active) || controls.pending}

@@ -707,11 +707,14 @@ import "@collegevine/trellis-app-sdk/agent-ui.css"
 ```
 
 Pass `entries` in chronological order. SDK history pages arrive newest first,
-so reverse each page before prepending it to the transcript. Pass typed input
-details as `{ executionId, request }`. Keep resolved requests that link to
-continuations or have unsettled tool effects until history contains those
-details. After responding, refresh the request and open a stream for any
-continuation with the same `history_id`. Use a React `key` based on the conversation when
+so reverse each page before prepending it to the transcript. Pass live typed
+input details as `{ executionId, request }` to either `AgentChat` or
+`AgentTranscript` so Edit and Resend account for unresolved requests.
+After responding, refresh the request and open a stream for any continuation
+with the same `history_id`. Refresh both requests and history when that
+continuation reaches a terminal state. Drop a kept request once history
+contains the settled decision, continuation, and any tool effect.
+Use a React `key` based on the conversation when
 one panel switches between chats to reset the draft and local form state.
 
 The app owns its endpoints, conversation IDs, idempotency keys, history,

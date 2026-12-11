@@ -163,6 +163,125 @@ describe("AgentTranscript restored history", () => {
     expect(markup).not.toContain("Resend message")
   })
 
+  it.each(["pending", "queued"] as const)("honors %s live input in a custom transcript", (state) => {
+    const message = restoredDecision("question", "answered")
+    message.event = { id: "message", kind: "app-request", text: "Synthetic enrollment question" }
+    const request: AgentChatInputRequest["request"] = {
+      id: "approval", kind: "tool_approval", status: state === "pending" ? "pending" : "resolved",
+      tool_approval: { tool_name: "Read", arguments: {} },
+      ...(state === "queued" && { tool_effect: { id: "effect", status: "queued" } })
+    }
+    const markup = renderToStaticMarkup(createElement(AgentTranscript, {
+      entries: [message], inputRequests: [{ executionId: message.id, request }], onResubmit: vi.fn()
+    }))
+    expect(markup).not.toContain("Edit message")
+    expect(markup).not.toContain("Resend message")
+  })
+
+  it.each(["pending", "dispatching", "ambiguous", "conflicting-effect"] as const)(
+    "reconciles a live %s approval with settled history",
+    (liveState) => {
+      const message = restoredDecision("question", "answered")
+      message.id = "source"
+      message.event = { id: "message", kind: "app-request", text: "Synthetic enrollment question" }
+      const continuation = restoredDecision("tool_approval", "approved")
+      message.output.input_requests = [{
+        id: "approval", kind: "tool_approval", status: "resolved",
+        continuation_execution_id: continuation.id, tool_effect: { id: "effect", status: "succeeded" }
+      }]
+      const request: AgentChatInputRequest["request"] = {
+        id: "approval", kind: "tool_approval", status: liveState === "pending" ? "pending" : "resolved",
+        tool_approval: { tool_name: "Read", arguments: {} },
+        ...(liveState !== "pending" && { tool_effect: {
+          id: liveState === "conflicting-effect" ? "different-effect" : "effect",
+          status: liveState === "conflicting-effect" ? "queued" : liveState
+        } })
+      }
+      const markup = renderToStaticMarkup(createElement(AgentChat, {
+        agent: { name: "Enrollment" }, entries: [message, continuation],
+        inputRequests: [{ executionId: message.id, request }],
+        onSend: vi.fn(), onRespond: vi.fn(), onResubmit: vi.fn()
+      }))
+      const canResubmit = liveState === "pending" || liveState === "dispatching"
+      expect(markup.includes("Edit message")).toBe(canResubmit)
+      expect(markup.includes("Resend message")).toBe(canResubmit)
+      expect(markup).not.toContain("Tool approval requested")
+    }
+  )
+
+  it.each([
+    ["pending", "stale first"], ["pending", "settled first"],
+    ["dispatching", "stale first"], ["dispatching", "settled first"]
+  ] as const)("renders one settled approval with a %s duplicate, %s", (status, order) => {
+    const message = restoredDecision("question", "answered")
+    message.event = { id: "message", kind: "app-request", text: "Synthetic enrollment question" }
+    const stale: AgentChatInputRequest = {
+      executionId: message.id,
+      request: {
+        id: "approval", kind: "tool_approval", status: status === "pending" ? "pending" : "resolved",
+        tool_approval: { tool_name: "Read", arguments: {} },
+        ...(status === "dispatching" && { tool_effect: { id: "effect", status } })
+      }
+    }
+    const settled: AgentChatInputRequest = {
+      executionId: message.id,
+      request: {
+        id: "approval", kind: "tool_approval", status: "resolved", response: { outcome: "approved" },
+        tool_approval: { tool_name: "Read", arguments: {} }, tool_effect: { id: "effect", status: "succeeded" }
+      }
+    }
+    const markup = renderToStaticMarkup(createElement(AgentChat, {
+      agent: { name: "Enrollment" }, entries: [message],
+      inputRequests: order === "stale first" ? [stale, settled] : [settled, stale],
+      onSend: vi.fn(), onRespond: vi.fn(), onResubmit: vi.fn()
+    }))
+    expect(markup.match(/data-message-id="input:approval"/g)).toHaveLength(1)
+    expect(markup).toContain("Tool approved · The tool call succeeded.")
+    expect(markup).not.toContain("Tool approval requested")
+    expect(markup).toContain("Resend message")
+  })
+
+  it.each(["original first", "conflict first"])("discards approval actions on conflicting snapshots, %s", (order) => {
+    const message = restoredDecision("question", "answered")
+    message.event = { id: "message", kind: "app-request", text: "Synthetic enrollment question" }
+    const pending: AgentChatInputRequest = {
+      executionId: message.id,
+      request: {
+        id: "approval", kind: "tool_approval", status: "pending",
+        tool_approval: { tool_name: "Read", arguments: {} }
+      }
+    }
+    const conflict = { ...pending, executionId: "different-source" }
+    const snapshots = order === "original first" ? [pending, conflict, pending] : [conflict, pending, pending]
+    const markup = renderToStaticMarkup(createElement(AgentChat, {
+      agent: { name: "Enrollment" }, entries: [message], inputRequests: snapshots,
+      onSend: vi.fn(), onRespond: vi.fn(), onResubmit: vi.fn()
+    }))
+    expect(markup).not.toContain('data-message-id="input:approval"')
+    expect(markup).not.toContain("Tool approval requested")
+    expect(markup).not.toContain("Resend message")
+  })
+
+  it("retains a history continuation link when keeping a live request", () => {
+    const message = restoredDecision("question", "answered")
+    message.id = "source"
+    message.event = { id: "message", kind: "app-request", text: "Synthetic enrollment question" }
+    const continuation = restoredDecision("tool_approval", "approved")
+    continuation.output.input_requests = [{ id: "question", kind: "question", status: "pending" }]
+    message.output.input_requests = [{
+      id: "approval", kind: "tool_approval", status: "resolved", continuation_execution_id: continuation.id
+    }]
+    const request: AgentChatInputRequest["request"] = {
+      id: "approval", kind: "tool_approval", status: "resolved",
+      tool_approval: { tool_name: "Read", arguments: {} }
+    }
+    const markup = renderToStaticMarkup(createElement(AgentChat, {
+      agent: { name: "Enrollment" }, entries: [message, continuation],
+      inputRequests: [{ executionId: message.id, request }], onSend: vi.fn(), onResubmit: vi.fn()
+    }))
+    expect(markup).not.toContain("Resend message")
+  })
+
   it.each([
     { effect: "queued", awaitingAnswer: false, canResubmit: false },
     { effect: "succeeded", awaitingAnswer: true, canResubmit: false },
@@ -265,15 +384,4 @@ describe("AgentComposer Unicode limits", () => {
       { text: suggestions[1], disabled: true }
     ])
   })
-})
-
-it("offers the deployment's tiers and keeps the default selectable", () => {
-  const markup = renderToStaticMarkup(createElement(AgentComposer, {
-    onSend: vi.fn(),
-    tiers: [{ value: "cv-high", label: "Advanced" }]
-  }))
-  expect(markup).toContain('aria-label="Model tier"')
-  expect(markup).toContain('value="" selected="">Default')
-  expect(markup).toContain('value="cv-high">Advanced')
-  expect(markup).not.toContain('value="cv-low"')
 })
