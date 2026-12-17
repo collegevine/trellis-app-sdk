@@ -1,6 +1,6 @@
 import { request } from "./http.js"
 
-const LLM_PATH = "llm"
+const LLM_PATH = "apps-runtime/llm"
 
 /** Role of an {@link LlmMessage} in a conversation. */
 export type LlmRole = "system" | "user" | "assistant"
@@ -31,8 +31,10 @@ export interface LlmInferenceResult {
  * @param messages - The conversation. Each `content` must be a non-empty string.
  * @param uploadIds - Ids returned by {@link uploadFile} for multimodal input.
  * @throws {@link TrellisAppApiError} whose `body.error` is one of:
- * `invalid_messages` (400, empty or malformed `messages`),
- * `input_too_large` (400, combined content over the cap),
+ * `bad_request` (400, empty or malformed `messages`, or malformed
+ * `uploadIds`), `input_too_large` (400, combined content over the cap),
+ * `upload_not_found` (400, an id that is not one of the deployment's uploads),
+ * `file_too_large` (400, combined files over the cap),
  * `llm_rate_limited` (429, provider rate limit), `llm_error` (500).
  *
  * @example

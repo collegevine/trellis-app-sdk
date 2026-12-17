@@ -9,9 +9,9 @@ import {
 import { request } from "../http.js"
 import type { UploadTicket, UploadTicketRequest } from "./protocol.js"
 
-const READ_URL_PATH = "uploads/read-url"
+const READ_URL_PATH = "apps-runtime/uploads/read-url"
 
-const ADOPT_PATH = "uploads/adopt"
+const ADOPT_PATH = "apps-runtime/uploads/adopt"
 
 const UPLOAD_URL_EXPIRES_IN_SECONDS = 15 * 60
 
@@ -75,8 +75,8 @@ function sanitizeFilename(filename: string): string {
  *
  * @param s3Key - The key `uploadFile` returned for the file.
  * @throws {@link TrellisAppApiError} whose `body.error` is one of:
- * `forbidden_key` (403, the key belongs to another app),
- * `invalid_file` (400, no key supplied).
+ * `file_not_found` (404, the key belongs to another app),
+ * `bad_request` (400, no key supplied).
  *
  * @example
  * ```ts
@@ -116,10 +116,10 @@ export async function fileUrl(s3Key: string): Promise<string> {
  * @param filename - Name to carry into inference; required, and passed to the
  * model as the document title for PDFs.
  * @throws {@link TrellisAppApiError} whose `body.error` is one of:
- * `forbidden_key` (403, the key belongs to another app), `file_not_found` (404,
- * nothing stored under that key), `file_too_large` (400, over the 20MB cap),
+ * `file_not_found` (404, the key belongs to another app, or nothing is stored
+ * under it), `file_too_large` (400, over the 20MB cap),
  * `unsupported_file_type` (400, the bytes are not an accepted type),
- * `invalid_file` (400, no filename supplied).
+ * `bad_request` (400, no key or filename supplied).
  *
  * @example
  * ```ts

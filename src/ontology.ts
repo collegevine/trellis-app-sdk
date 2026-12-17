@@ -1,9 +1,8 @@
-import { AUTH_MODE_AUTHENTICATED, readAuthMode } from "./env.js"
-import { TrellisAppApiError, request } from "./http.js"
+import { TrellisAppApiError, request, requireAuthenticatedMode } from "./http.js"
 
 const ONTOLOGY_PATH = "ontology/query"
-const ACTIONS_EXECUTE_PATH = "actions/execute"
-const FUNCTIONS_EVALUATE_PATH = "functions/evaluate"
+const ACTIONS_EXECUTE_PATH = "ontology/actions/execute"
+const FUNCTIONS_EVALUATE_PATH = "ontology/functions/evaluate"
 
 /** A column in an {@link OntologyQueryResult}: its name and Databricks SQL type. */
 export interface OntologyColumn {
@@ -124,8 +123,9 @@ export interface ExecuteActionRequest {
   action: ActionReference
   arguments: ActionArguments
   /**
-   * Optional. Staff sessions that omit it run the Action with only the App's
-   * permissions, not the user's; constituent tokens identify the constituent.
+   * Optional. When authed as HQ or SEM user, it can be omitted, and this will
+   * make the Action run not scoped to any constituent; When authed as a
+   * constituent, the Action runs scoped to that constituent.
    */
   constituentId?: number
 }
@@ -151,15 +151,17 @@ export interface ActionReceipt {
 /**
  * Submit a published ontology Action for the current App user. Server-only.
  * Requires an authenticated deployment and a signed-in session. Staff callers
- * may supply `constituentId`; without it the Action runs with only the App's
- * permissions. Constituent sessions identify the constituent.
+ * may supply `constituentId` to scope the run to that constituent. Either way
+ * the Action runs with the permissions of both the user and the App.
+ * Constituent sessions identify the constituent.
  *
  * Returns a receipt even when the Action is pending or failed. The SDK does
  * not retry submissions. Reuse `idempotencyKey` after a timeout or lost
  * response because the submission may already have occurred.
  *
  * @throws {@link TrellisAppApiError} for API or authentication errors; inspect
- * `status` and `body`. Network failures pass through unchanged.
+ * `status` and `body`. An anonymous deployment throws 403 `forbidden`.
+ * Network failures pass through unchanged.
  *
  * @example
  * ```ts
@@ -179,16 +181,7 @@ export interface ActionReceipt {
 export async function executeAction(
   submission: ExecuteActionRequest
 ): Promise<ActionReceipt> {
-  if (readAuthMode() !== AUTH_MODE_AUTHENTICATED) {
-    throw new TrellisAppApiError(
-      "Action execution requires an authenticated Trellis App session",
-      401,
-      {
-        error: "unauthorized",
-        message: "Action execution requires an authenticated Trellis App session"
-      }
-    )
-  }
+  requireAuthenticatedMode("Action execution")
 
   const { action, arguments: args, constituentId } = submission
   const { subject, params, resources, asOf, idempotencyKey, rationale } = args
@@ -276,8 +269,8 @@ export interface FunctionEvaluation<TResult = unknown> {
  * hypotheticals, and the constituent for staff sessions.
  * @throws {@link TrellisAppApiError} whose `body.error` is one of:
  * `bad_request` (400, malformed request, or a staff session without
- * `constituentId`), `unauthorized` (401, anonymous deployment or rejected
- * token), `not_found` (404, constituent not in the App's school),
+ * `constituentId`), `unauthorized` (401, rejected token), `forbidden` (403,
+ * anonymous deployment), `not_found` (404, constituent not in the App's school),
  * `functions_error` (400, 403, 404, 409, or 422), `functions_unavailable`
  * (500), `functions_timeout` (504). For `functions_error`, `body.details.code`
  * carries the reason, e.g. `FUNCTION_HYPOTHETICALS_INVALID` (422, a
@@ -298,16 +291,7 @@ export interface FunctionEvaluation<TResult = unknown> {
 export async function evaluateFunction<TResult = unknown>(
   evaluation: EvaluateFunctionRequest
 ): Promise<FunctionEvaluation<TResult>> {
-  if (readAuthMode() !== AUTH_MODE_AUTHENTICATED) {
-    throw new TrellisAppApiError(
-      "Function evaluation requires an authenticated Trellis App session",
-      401,
-      {
-        error: "unauthorized",
-        message: "Function evaluation requires an authenticated Trellis App session"
-      }
-    )
-  }
+  requireAuthenticatedMode("Function evaluation")
 
   const { function: fn, arguments: args, constituentId } = evaluation
   const { subject, hypotheticals, asOf } = args

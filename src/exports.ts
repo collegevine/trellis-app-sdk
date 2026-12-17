@@ -1,8 +1,13 @@
-import { request, requestRaw } from "./http.js"
+import { queryString, request, requestRaw } from "./http.js"
 
-const EXPORTS_PATH = "exports"
-const EXPORT_USER_UPLOAD_PATH = "exports/adopt"
-const EXPORT_EXPIRATION_PATH = "exports/expiration"
+const EXPORTS_PATH = "apps-runtime/exports"
+const EXPORT_USER_UPLOAD_PATH = "apps-runtime/exports/adopt"
+
+// The underscore `_` bit stands for the app name. The running app doesn't know
+// its own name, so it can't put it in the URL, but luckily the server can
+// identify the app by its auth credentials. So the underscore `_` bit passed in
+// place of app name means "the calling app".
+const EXPORT_EXPIRATION_PATH = "apps/_/exports/expiration"
 
 /**
  * A file the app has exported, as returned by {@link writeExport} and
@@ -95,8 +100,8 @@ export async function writeExport(
  * @param s3Key - The key `uploadFile` returned for the file.
  * @param path - Where to put the file, e.g. `/transcripts/jimmy.pdf`.
  * @throws {@link TrellisAppApiError} whose `body.error` is one of:
- * `forbidden_key` (403, the key belongs to another app), `file_not_found` (404,
- * nothing stored under that key), `bad_request` (400, no key supplied),
+ * `file_not_found` (404, the key belongs to another app, or nothing is stored
+ * under it), `bad_request` (400, no key supplied),
  * `invalid_path` (400), `invalid_expires_at` (400, not after the write, or more
  * than 365 days after it), `file_too_large` (400, over 5GB).
  *
@@ -139,10 +144,10 @@ export async function exportUserUpload(
  * ```
  */
 export async function deleteExports(target: ExportTarget): Promise<number> {
-  const { deleted_count } = await request<{ deleted_count: number }>(EXPORTS_PATH, {
-    method: "DELETE",
-    body: target
-  })
+  const { deleted_count } = await request<{ deleted_count: number }>(
+    `${EXPORTS_PATH}${queryString(target)}`,
+    { method: "DELETE" }
+  )
   return deleted_count
 }
 
@@ -174,7 +179,7 @@ export async function deleteExports(target: ExportTarget): Promise<number> {
  */
 export async function setExportExpiration(target: ExportTarget, expiresAt: Date): Promise<number> {
   const { updated_count } = await request<{ updated_count: number }>(EXPORT_EXPIRATION_PATH, {
-    method: "PATCH",
+    method: "POST",
     body: { ...target, expires_at: expiresAt.toISOString() }
   })
   return updated_count

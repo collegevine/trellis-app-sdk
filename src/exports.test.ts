@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { deleteExports, exportUserUpload, setExportExpiration, writeExport } from "../src/index.js"
 
-const BASE_URL = "https://api.example.com/trellis/apps/api/v1/"
+const BASE_URL = "https://api.example.com/trellis/api/v1/"
 const SECRET = "tas_mischief-managed"
 const CSV = "name,points\nGryffindor,482\n"
 const EXPIRES_AT = new Date("2026-11-01T00:00:00Z")
@@ -19,7 +19,7 @@ const fetchMock = vi.fn()
 
 beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock)
-  process.env.TRELLIS_APP_API_URL = BASE_URL
+  process.env.TRELLIS_API_URL = BASE_URL
   process.env.TRELLIS_APP_API_SECRET = SECRET
   fetchMock.mockReset()
   fetchMock.mockImplementation(async () => jsonResponse({ data: EXPORTED_FILE }))
@@ -27,7 +27,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
-  delete process.env.TRELLIS_APP_API_URL
+  delete process.env.TRELLIS_API_URL
   delete process.env.TRELLIS_APP_API_SECRET
 })
 
@@ -41,7 +41,7 @@ describe("writeExport", () => {
     expect(fetchMock).toHaveBeenCalledOnce()
     const [calledUrl, init] = fetchMock.mock.calls[0]!
     expect(calledUrl).toBe(
-      "https://api.example.com/trellis/apps/api/v1/exports?path=%2Fhogwarts%2Fhouse+points.csv&expires_at=2026-11-01T00%3A00%3A00.000Z"
+      "https://api.example.com/trellis/api/v1/apps-runtime/exports?path=%2Fhogwarts%2Fhouse+points.csv&expires_at=2026-11-01T00%3A00%3A00.000Z"
     )
     expect(init.method).toBe("PUT")
     expect(init.headers.Authorization).toBe(`Bearer ${SECRET}`)
@@ -53,7 +53,7 @@ describe("writeExport", () => {
     await writeExport("/hogwarts/house-points.csv", CSV, "text/csv")
 
     expect(fetchMock.mock.calls[0]![0]).toBe(
-      "https://api.example.com/trellis/apps/api/v1/exports?path=%2Fhogwarts%2Fhouse-points.csv"
+      "https://api.example.com/trellis/api/v1/apps-runtime/exports?path=%2Fhogwarts%2Fhouse-points.csv"
     )
   })
 })
@@ -68,7 +68,7 @@ describe("exportUserUpload", () => {
     expect(result).toEqual(EXPORTED_FILE)
     const [firstUrl, first] = fetchMock.mock.calls[0]!
     const [, second] = fetchMock.mock.calls[1]!
-    expect(firstUrl).toBe("https://api.example.com/trellis/apps/api/v1/exports/adopt")
+    expect(firstUrl).toBe("https://api.example.com/trellis/api/v1/apps-runtime/exports/adopt")
     expect(first.method).toBe("POST")
     expect(JSON.parse(first.body)).toEqual({
       s3_key: "uploads/marauders-map.png",
@@ -83,7 +83,7 @@ describe("exportUserUpload", () => {
 })
 
 describe("deleteExports", () => {
-  it("DELETEs one file by path or a folder by prefix, returning the deleted count", async () => {
+  it("DELETEs one file by path or a folder by prefix in the query string, returning the deleted count", async () => {
     fetchMock
       .mockResolvedValueOnce(jsonResponse({ data: { deleted_count: 1 } }))
       .mockResolvedValueOnce(jsonResponse({ data: { deleted_count: 3 } }))
@@ -93,16 +93,18 @@ describe("deleteExports", () => {
 
     expect([fileCount, folderCount]).toEqual([1, 3])
     const [fileUrl, fileInit] = fetchMock.mock.calls[0]!
-    const [, folderInit] = fetchMock.mock.calls[1]!
-    expect(fileUrl).toBe("https://api.example.com/trellis/apps/api/v1/exports")
-    expect(fileInit.method).toBe("DELETE")
-    expect(JSON.parse(fileInit.body)).toEqual({ path: "/hogwarts/house-points.csv" })
-    expect(JSON.parse(folderInit.body)).toEqual({ prefix: "/hogwarts/" })
+    const [folderUrl, folderInit] = fetchMock.mock.calls[1]!
+    expect(fileUrl).toBe(
+      "https://api.example.com/trellis/api/v1/apps-runtime/exports?path=%2Fhogwarts%2Fhouse-points.csv"
+    )
+    expect(folderUrl).toBe("https://api.example.com/trellis/api/v1/apps-runtime/exports?prefix=%2Fhogwarts%2F")
+    expect([fileInit.method, folderInit.method]).toEqual(["DELETE", "DELETE"])
+    expect([fileInit.body, folderInit.body]).toEqual([undefined, undefined])
   })
 })
 
 describe("setExportExpiration", () => {
-  it("PATCHes one file by path or a folder by prefix with the time, returning the changed count", async () => {
+  it("POSTs one file by path or a folder by prefix with the time for the calling App, returning the changed count", async () => {
     fetchMock
       .mockResolvedValueOnce(jsonResponse({ data: { updated_count: 1 } }))
       .mockResolvedValueOnce(jsonResponse({ data: { updated_count: 3 } }))
@@ -113,8 +115,8 @@ describe("setExportExpiration", () => {
     expect([fileCount, folderCount]).toEqual([1, 3])
     const [fileUrl, fileInit] = fetchMock.mock.calls[0]!
     const [, folderInit] = fetchMock.mock.calls[1]!
-    expect(fileUrl).toBe("https://api.example.com/trellis/apps/api/v1/exports/expiration")
-    expect(fileInit.method).toBe("PATCH")
+    expect(fileUrl).toBe("https://api.example.com/trellis/api/v1/apps/_/exports/expiration")
+    expect(fileInit.method).toBe("POST")
     expect(JSON.parse(fileInit.body)).toEqual({
       path: "/hogwarts/house-points.csv",
       expires_at: "2026-11-01T00:00:00.000Z"

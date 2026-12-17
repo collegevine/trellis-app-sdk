@@ -5,7 +5,7 @@ import { withAuth } from "./auth/rrv7-middleware.js"
 import { CALLBACK_PATH, STATE_COOKIE, type StateCookie } from "./auth/cookies.js"
 import { signedCookieHeader } from "./cookies.js"
 
-const BASE_URL = "https://api.example.com/trellis/apps/api/v1/"
+const BASE_URL = "https://api.example.com/trellis/api/v1/"
 const SECRET = "tas_speak-friend-and-enter"
 const PIPE = "agents__count"
 
@@ -20,7 +20,7 @@ describe("API call logging", () => {
       logged.push(args)
     })
     vi.stubGlobal("fetch", fetchMock)
-    vi.stubEnv("TRELLIS_APP_API_URL", BASE_URL)
+    vi.stubEnv("TRELLIS_API_URL", BASE_URL)
     vi.stubEnv("TRELLIS_APP_API_SECRET", SECRET)
     fetchMock.mockReset()
   })
@@ -42,7 +42,7 @@ describe("API call logging", () => {
       [
         "API call",
         {
-          path: "/trellis/apps/api/v1/tinybird/agents__count",
+          path: "/trellis/api/v1/apps-runtime/tinybird/agents__count",
           method: "GET",
           query: "realm=middle-earth",
           status: 200,
@@ -60,7 +60,7 @@ describe("API call logging", () => {
     expect(logged[0]).toEqual([
       "API call",
       {
-        path: "/trellis/apps/api/v1/tinybird/agents__count",
+        path: "/trellis/api/v1/apps-runtime/tinybird/agents__count",
         method: "GET",
         status: 409,
         durationMs: expect.any(Number)
@@ -116,7 +116,7 @@ describe("API call logging", () => {
     expect(logged[0]).toEqual([
       "API call",
       {
-        path: "/trellis/apps/api/v1/oauth/token",
+        path: "/trellis/api/v1/apps-runtime/oauth/token",
         method: "POST",
         status: 200,
         durationMs: expect.any(Number)

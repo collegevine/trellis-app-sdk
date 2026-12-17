@@ -18,7 +18,7 @@ import {
 import { runWithRequest } from "./context.js"
 import { signedCookieHeader } from "./cookies.js"
 
-const BASE_URL = "https://api.example.com/trellis/apps/api/v1/"
+const BASE_URL = "https://api.example.com/trellis/api/v1/"
 const SECRET = "tas_speak-friend-and-enter"
 const DATA_SCHEMA = "ontology_v2"
 const SQL = "SELECT id, name FROM students"
@@ -35,14 +35,14 @@ const fetchMock = vi.fn()
 
 beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock)
-  process.env.TRELLIS_APP_API_URL = BASE_URL
+  process.env.TRELLIS_API_URL = BASE_URL
   process.env.TRELLIS_APP_API_SECRET = SECRET
   fetchMock.mockReset()
 })
 
 afterEach(() => {
   vi.unstubAllGlobals()
-  delete process.env.TRELLIS_APP_API_URL
+  delete process.env.TRELLIS_API_URL
   delete process.env.TRELLIS_APP_API_SECRET
   delete process.env.TRELLIS_APP_AUTH_MODE
 })
@@ -65,7 +65,7 @@ describe("queryOntology", () => {
     expect(fetchMock).toHaveBeenCalledOnce()
     const [calledUrl, init] = fetchMock.mock.calls[0]!
     expect(calledUrl).toBe(
-      "https://api.example.com/trellis/apps/api/v1/ontology/query"
+      "https://api.example.com/trellis/api/v1/ontology/query"
     )
     expect(init.method).toBe("POST")
     expect(init.headers.Authorization).toBe(`Bearer ${SECRET}`)
@@ -148,11 +148,11 @@ describe("queryOntology", () => {
     expect((error as TrellisAppApiError).status).toBe(200)
   })
 
-  it("throws if TRELLIS_APP_API_URL is missing, without calling fetch", async () => {
-    delete process.env.TRELLIS_APP_API_URL
+  it("throws if TRELLIS_API_URL is missing, without calling fetch", async () => {
+    delete process.env.TRELLIS_API_URL
     await expect(
       queryOntology({ dataSchema: DATA_SCHEMA, sql: SQL })
-    ).rejects.toThrow(/TRELLIS_APP_API_URL/)
+    ).rejects.toThrow(/TRELLIS_API_URL/)
     expect(fetchMock).not.toHaveBeenCalled()
   })
 })
@@ -200,7 +200,7 @@ describe("executeAction", () => {
     expect(result).toEqual(receipt)
     expect(fetchMock).toHaveBeenCalledOnce()
     const [url, init] = fetchMock.mock.calls[0]!
-    expect(url).toBe(`${BASE_URL}actions/execute`)
+    expect(url).toBe(`${BASE_URL}ontology/actions/execute`)
     expect(init.method).toBe("POST")
     expect(init.headers).toEqual({
       Authorization: `Bearer ${ACCESS_TOKEN}`,
@@ -255,7 +255,7 @@ describe("executeAction", () => {
     })
 
     it.each(["school_user", "hq_user"] as const)(
-      "submits a %s action without constituent_id so it runs with only the App's permissions",
+      "submits a %s action without constituent_id",
       async (subjectType) => {
         const receipt = completedReceipt()
         fetchMock.mockResolvedValue(jsonResponse(200, { data: receipt }))
@@ -339,7 +339,7 @@ describe("executeAction", () => {
       )
 
       expect(error).toBeInstanceOf(TrellisAppApiError)
-      expect(error).toMatchObject({ status: 401 })
+      expect(error).toMatchObject({ status: 403, body: { error: "forbidden" } })
       expect(fetchMock).not.toHaveBeenCalled()
     })
   })
@@ -426,7 +426,7 @@ describe("executeAction", () => {
     )
 
     expect(error).toBeInstanceOf(TrellisAppApiError)
-    expect(error).toMatchObject({ status: 401 })
+    expect(error).toMatchObject({ status: 403, body: { error: "forbidden" } })
     expect(fetchMock).not.toHaveBeenCalled()
   })
 })
@@ -473,7 +473,7 @@ describe("evaluateFunction", () => {
       expect(result).toEqual(evaluation)
       expect(fetchMock).toHaveBeenCalledOnce()
       const [url, init] = fetchMock.mock.calls[0]!
-      expect(url).toBe(`${BASE_URL}functions/evaluate`)
+      expect(url).toBe(`${BASE_URL}ontology/functions/evaluate`)
       expect(init.method).toBe("POST")
       expect(init.headers).toEqual({
         Authorization: `Bearer ${ACCESS_TOKEN}`,
@@ -616,7 +616,7 @@ describe("evaluateFunction", () => {
     )
 
     expect(error).toBeInstanceOf(TrellisAppApiError)
-    expect(error).toMatchObject({ status: 401, body: { error: "unauthorized" } })
+    expect(error).toMatchObject({ status: 403, body: { error: "forbidden" } })
     expect(fetchMock).not.toHaveBeenCalled()
   })
 

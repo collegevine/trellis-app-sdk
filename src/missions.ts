@@ -203,12 +203,12 @@ export interface MissionChange {
 const OPERATION = "Missions"
 
 // The API's mission errors, for the doc comments below:
-//   403 `forbidden`, `insufficient_platform_role`, `no_school_user`,
-//       `launch_denied`, `mission_managed`
-//   409 `not_editable`, `audience_locked`, `not_launchable`, `not_pausable`,
-//       `not_cancellable`, `not_deletable`
+//   403 `forbidden`, `no_school_user`, `launch_denied`, `mission_managed`
+//   409 `not_editable`, `locked_after_launch`, `audience_locked`,
+//       `not_launchable`, `not_pausable`, `not_cancellable`, `not_deletable`
 //   422 `validation_error`, `unreadable_goal`, `launch_blocked`,
-//       `missing_sender`, `past_shutoff`, `unsupported_mission`
+//       `missing_sender`, `past_shutoff`, `unsupported_mission`,
+//       `ends_before_steps_finish`
 //   503 `blueprint_unavailable`, `approval_check_failed`, `service_unavailable`
 
 /**

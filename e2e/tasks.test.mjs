@@ -105,8 +105,8 @@ test("neither the deployment secret nor an operator outside the App's team can c
   // SDK refuses before sending it, so no request reaches Rails.
   await assertApiError(
     asAnonymousDeployment(() => sdk.createTask(agent, fields)),
-    401,
-    "unauthorized"
+    403,
+    "forbidden"
   )
   // The same secret presented as a session token reaches Rails, which must
   // reject it as the Rails test does.

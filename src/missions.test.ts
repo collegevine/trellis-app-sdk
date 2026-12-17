@@ -25,7 +25,7 @@ import {
 import { runWithRequest } from "./context.js"
 import { signedCookieHeader } from "./cookies.js"
 
-const BASE_URL = "https://api.example.com/trellis/apps/api/v1/"
+const BASE_URL = "https://api.example.com/trellis/api/v1/"
 const SECRET = "tas_speak-friend-and-enter"
 const ACCESS_TOKEN = "tau_signed-in-operator"
 const MISSION_ID = 7
@@ -34,7 +34,7 @@ const fetchMock = vi.fn()
 
 beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock)
-  process.env.TRELLIS_APP_API_URL = BASE_URL
+  process.env.TRELLIS_API_URL = BASE_URL
   process.env.TRELLIS_APP_API_SECRET = SECRET
   process.env.TRELLIS_APP_AUTH_MODE = "authenticated"
   fetchMock.mockReset()
@@ -42,7 +42,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
-  delete process.env.TRELLIS_APP_API_URL
+  delete process.env.TRELLIS_API_URL
   delete process.env.TRELLIS_APP_API_SECRET
   delete process.env.TRELLIS_APP_AUTH_MODE
 })
@@ -468,7 +468,7 @@ describe("session requirements", () => {
       const error = await captureError(() => withSession("school_user", call))
 
       expect(error).toBeInstanceOf(TrellisAppApiError)
-      expect(error).toMatchObject({ status: 401, body: { error: "unauthorized" } })
+      expect(error).toMatchObject({ status: 403, body: { error: "forbidden" } })
       expect(fetchMock).not.toHaveBeenCalled()
     }
   )
@@ -489,7 +489,7 @@ describe("session requirements", () => {
 
 describe("API errors", () => {
   const cases: [number, string, () => Promise<unknown>][] = [
-    [403, "insufficient_platform_role", () => updateWorkflowMission(MISSION_ID, { name: "n" })],
+    [403, "forbidden", () => updateWorkflowMission(MISSION_ID, { name: "n" })],
     [409, "not_launchable", () => launchTaskMission(MISSION_ID)],
     [422, "unsupported_mission", () => getWorkflowMission(MISSION_ID)],
     [503, "blueprint_unavailable", () => launchWorkflowMission(MISSION_ID)]

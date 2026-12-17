@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { uploadFile, TrellisAppApiError } from "../src/index.js"
 
-const BASE_URL = "https://api.example.com/trellis/apps/api/v1/"
+const BASE_URL = "https://api.example.com/trellis/api/v1/"
 const SECRET = "tas_use-the-force-luke"
 const BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47])
 
@@ -9,14 +9,14 @@ const fetchMock = vi.fn()
 
 beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock)
-  process.env.TRELLIS_APP_API_URL = BASE_URL
+  process.env.TRELLIS_API_URL = BASE_URL
   process.env.TRELLIS_APP_API_SECRET = SECRET
   fetchMock.mockReset()
 })
 
 afterEach(() => {
   vi.unstubAllGlobals()
-  delete process.env.TRELLIS_APP_API_URL
+  delete process.env.TRELLIS_API_URL
   delete process.env.TRELLIS_APP_API_SECRET
 })
 
@@ -30,7 +30,7 @@ describe("uploadFile", () => {
     expect(fetchMock).toHaveBeenCalledOnce()
     const [calledUrl, init] = fetchMock.mock.calls[0]!
     expect(calledUrl).toBe(
-      "https://api.example.com/trellis/apps/api/v1/uploads?filename=x%20wing.png"
+      "https://api.example.com/trellis/api/v1/apps-runtime/uploads?filename=x%20wing.png"
     )
     expect(init.method).toBe("POST")
     expect(init.headers.Authorization).toBe(`Bearer ${SECRET}`)
