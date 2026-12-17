@@ -30,16 +30,13 @@ export interface ApiCallLog extends AppLogLine {
   /** Always `"API call"`. */
   message: "API call"
 
-  /** The API endpoint's path, without the query string. */
+  /** The endpoint path with agent and session identifiers redacted. */
   path: string
 
   /** The HTTP method of the call. */
   method: string
 
-  /**
-   * The query string with its leading `?` stripped, present only when the call
-   * had one.
-   */
+  /** The query string without a leading `?`. Omitted for agent sessions. */
   query?: string
 
   /**
@@ -59,15 +56,14 @@ export interface ApiCallLog extends AppLogLine {
   durationMs: number
 }
 
-// Every Trellis App API call the SDK makes passes through here, which is what
-// lets one wrapper log all of them. The call itself is untouched: the response
-// is returned and a failure rethrown exactly as `fetch` produced it, so logging
-// can never change what the caller sees.
+// Trellis App API calls use credentials scoped to the configured API origin.
+// Reject redirects centrally so JSON, raw uploads, and token exchanges have the
+// same policy. Log each response or Fetch failure without changing its outcome.
 export async function loggedApiFetch(url: string, init: RequestInit): Promise<Response> {
   const startedAt = Date.now()
 
   try {
-    const response = await fetch(url, init)
+    const response = await fetch(url, { ...init, redirect: "error" })
     safeEmit(url, init, startedAt, { status: response.status })
     return response
   } catch (failure) {
@@ -83,9 +79,17 @@ function safeEmit(
   outcome: { status: number } | { error: string }
 ): void {
   try {
+    const { pathname, search } = new URL(url)
+    const path = pathname.replace(
+      /\/orchestrator_agents\/[^/]+\/sessions(?:\/.*)?$/,
+      "/orchestrator_agents/:orchestrator_agent_id/sessions"
+    )
+    const redacted = path !== pathname
     Logger.debug(API_CALL_MESSAGE, {
-      ...callFields(url, init),
-      ...outcome,
+      path,
+      method: init.method ?? "GET",
+      ...(search && !redacted && { query: search.slice(1) }),
+      ...(redacted && "error" in outcome ? { error: "Agent request failed" } : outcome),
       durationMs: Date.now() - startedAt
     } satisfies Pick<
       ApiCallLog,
@@ -93,18 +97,6 @@ function safeEmit(
     >)
   } catch {
     // Swallow errors. If we failed to log, that's not worth failing the call.
-  }
-}
-
-function callFields(
-  url: string,
-  init: RequestInit
-): Pick<ApiCallLog, "path" | "method" | "query"> {
-  const { pathname, search } = new URL(url)
-  return {
-    path: pathname,
-    method: init.method ?? "GET",
-    ...(search ? { query: search.slice(1) } : {})
   }
 }
 

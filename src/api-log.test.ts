@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { queryTinybirdPipe, TrellisAppApiError } from "./index.js"
+import { loggedApiFetch } from "./api-log.js"
 import { Logger } from "./logging.js"
 import { withAuth } from "./auth/rrv7-middleware.js"
 import { CALLBACK_PATH, STATE_COOKIE, type StateCookie } from "./auth/cookies.js"
@@ -79,6 +80,20 @@ describe("API call logging", () => {
     expect(fields.error).toBe(`${detail.slice(0, 500)}…`)
   })
 
+  it.each([
+    "orchestrator_agents/private-agent/sessions",
+    "orchestrator_agents/private-agent/sessions?after=private-session",
+    "orchestrator_agents/private-agent/sessions/private-session/executions/private-execution",
+    "orchestrator_agents/private-agent/sessions/private-session/attachments/private-file?filename=private-name"
+  ])("keeps session identifiers out of success and failure logs (%#)", async (path) => {
+    const url = `https://api.example.com/trellis/api/v1/${path}`
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, {})).mockRejectedValueOnce(new Error(url))
+    await loggedApiFetch(url, {})
+    await expect(loggedApiFetch(url, {})).rejects.toThrow()
+    expect(logged).toHaveLength(2)
+    expect(JSON.stringify(logged)).not.toContain("private-")
+  })
+
   it("logs the OAuth token exchange the auth middleware makes", async () => {
     vi.stubEnv("TRELLIS_APP_AUTH_MODE", "authenticated")
     vi.stubEnv("TRELLIS_APP_AUTHORIZE_URL", "https://collegevine.com/oauth/authorize")
@@ -107,7 +122,7 @@ describe("API call logging", () => {
               name: STATE_COOKIE,
               value: state,
               maxAgeSeconds: 600
-            }).split(";")[0]
+            }).split(";")[0]!
           }
         }
       )
