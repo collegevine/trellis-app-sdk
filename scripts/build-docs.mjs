@@ -34,8 +34,7 @@ const INTRO = [
   "\n\nEvery call the SDK makes to the Trellis App API emits a `debug`-level",
   "`API call` log line describing it; see `ApiCallLog` for the fields to search",
   "on.",
-  "\n\nThe `/client` subpath is the one exception, and the only module meant for",
-  "use in the browser."
+  "\n\nThe `/client` and `/agent-ui` subpaths are intended for browser code."
 ].join(" ")
 
 // TypeDoc names each module by its path relative to the common parent directory

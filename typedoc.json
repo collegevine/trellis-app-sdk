@@ -1,7 +1,7 @@
 {
   "$schema": "https://typedoc.org/schema.json",
   "plugin": ["typedoc-plugin-markdown"],
-  "entryPoints": ["src/index.ts", "src/auth/server.ts", "src/client.ts"],
+  "entryPoints": ["src/index.ts", "src/auth/server.ts", "src/client.ts", "src/agent-ui.tsx"],
   "out": "docs",
   "readme": "none",
   "excludeExternals": true,

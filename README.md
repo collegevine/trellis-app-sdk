@@ -4,8 +4,8 @@ Server-side SDK for Trellis Apps. Calls the Trellis App API on your
 behalf, transparently switching between two authentication modes
 chosen at deploy time.
 
-The package root is server-only. Use `/client` in the browser. Keep
-credentials and SDK API calls in your server routes.
+The package root is server-only. Use `/client` and `/agent-ui` from
+browser code. Keep credentials and SDK API calls in your server routes.
 
 ## API reference
 
@@ -613,8 +613,9 @@ const attachment = await uploadAgentAttachment(sessionId, {
 // Pass attachment.id in the turn's attachmentIds.
 ```
 
-A turn accepts up to five files totaling 10 MiB. The agent revision
-must allow `mcp__attachments__read_attachment` to read
+A turn accepts up to five files totaling 10 MiB. The composer supports photos,
+PDFs, Word documents, spreadsheets, archives, and Unicode text or source files.
+The agent revision must allow `mcp__attachments__read_attachment` to read
 admitted files. Conversation history includes attachment names and media types.
 
 Keep the same session ID for the chat and use a new idempotency key of 1–128
@@ -629,6 +630,8 @@ replacement `text`. Both preserve the authorized attachments. Use a new
 idempotency key for a new resubmission and reuse that key if the same request
 fails in transit. The original execution stays in history. New entries expose
 `event.resubmission.source_execution_id` and `event.resubmission.mode`.
+Pass `onResubmit` to `AgentChat` to show Edit and Resend after a user turn
+and its continuations have settled.
 
 The API rejects an active source or one with unresolved input, an ambiguous
 tool effect, or an unknown runtime outcome. After a deployment change or a
@@ -703,8 +706,8 @@ devices, read `pending_input_requests`. The summary shows the 20 oldest
 pending requests across the session, including turns outside the current
 page. For each distinct `execution_id`, call
 `listAgentInputRequests(sessionId, executionId)` from the app server. Merge
-the results by request ID. Use the full details to show the questions or
-approval prompt.
+the results by request ID and pass the full details to `AgentChat` as
+`{ executionId, request }`. Summaries alone cannot render the form.
 
 After a decision or HTTP 409, refresh the request and history. If
 `has_more_pending_input_requests` is true, resolving requests makes room
@@ -713,7 +716,8 @@ for the next ones. Paging through older turns repeats the same summary.
 Explicitly published files appear in each history entry's `output.artifacts`.
 Call `downloadAgentArtifact(sessionId, artifactId)`
 from an authenticated app route. The SDK returns a private binary attachment
-response that the route can return to the browser.
+response that the route can return to the browser. Pass the app route's URL
+through the UI kit's `artifactHref` callback to link the saved file in chat.
 
 Rails and the SDK download endpoint accept files up to 10 MiB. The SDK's
 buffered AWS Lambda adapter base64-encodes binary bodies. Lambda's 6 MB
@@ -734,19 +738,21 @@ or denies them. Sending a message or restarting a sandbox leaves them open.
 
 A tool request with `tool_approval.confirmation_required` needs a separate review
 step. Send `{ outcome: "confirmed" }` after explicit confirmation. The saved
-response is `approved`.
+response is `approved`, and the chat UI offers this review step automatically.
 An approved tool request can also include a stable `tool_effect.id`. Its status
 tracks the attempted tool invocation separately from the decision. For example,
 an approved request can have an `ambiguous` effect when execution could not be
 confirmed. Read the input request or conversation history for the latest status.
 
 While a turn runs, `tool_progress` frames report a public tool ID, name, and
-status. After completion, read saved widgets from `result.widgets` and
-`output.widgets`.
-
+status. The UI Kit renders them when the host places the latest frame per tool
+ID in the active entry's `output.tools`. Saved widgets are available through
+`result.widgets` and `output.widgets` after completion. `AgentChat` renders
+the declarative widgets and adds the selected follow-up prompt to its draft.
 `cancelAgentExecution(sessionId, executionId)`
 cancels a turn. Pending questions and tool requests remain actionable.
 Resolve each one before calling `closeAgentConversation(sessionId)`.
+`AgentChat` disables Close chat while a known request awaits a decision.
 A resolved approval allows closing even if the tool is still running.
 If a new request arrives during close, the server returns HTTP 409
 (`pending_inputs`) and keeps the session open. Refresh the pending requests
@@ -756,6 +762,66 @@ Use `resetAgentConversationSandbox(sessionId, { idempotencyKey })`
 to replace the sandbox while keeping the selected session, history, and saved
 context. Reuse the key for a retry of the same reset. Generate a new key for a
 separate reset request.
+
+### Agent UI Kit
+
+Import the React 19 kit from `@collegevine/trellis-app-sdk/agent-ui`. The kit
+uses shadcn React primitives for its transcript, composer, and tool approvals.
+`AgentCard` provides an agent entry point and `AgentChat` works in a panel or
+full-page chat. Compose your own
+layout with `AgentTranscript`, `AgentComposer`, and `AgentInputCard`.
+Import the stylesheet for scoped defaults that pick up the app's shadcn theme
+variables. The stylesheet works in apps that use plain CSS as well as Tailwind.
+
+```tsx
+import { AgentChat } from "@collegevine/trellis-app-sdk/agent-ui"
+import "@collegevine/trellis-app-sdk/agent-ui.css"
+
+<AgentChat
+  key={sessionId}
+  agent={{ name: "Enrollment assistant", description: "Ask about this dashboard." }}
+  entries={conversation.entries}
+  inputRequests={conversation.inputRequests}
+  closed={conversation.closed}
+  onSend={sendMessage}
+  onCancel={stopExecution}
+  onClose={closeConversation}
+  onLoadEarlier={conversation.hasEarlier ? loadEarlier : undefined}
+  onRespond={respondToInput}
+  suggestions={["How are applications tracking?"]}
+/>
+```
+
+The `agent` prop supplies display information. Your server SDK reads
+`CHAT_AGENT_ID` from the app's settings. Keep those settings out of React
+props and accept only the intended conversation inputs from the browser.
+
+Pass `entries` in chronological order. SDK history pages arrive newest first,
+so reverse each page before prepending it to the transcript. Pass live typed
+input details as `{ executionId, request }` to either `AgentChat` or
+`AgentTranscript` so Edit and Resend account for unresolved requests.
+After responding, refresh the request and open a stream for any continuation
+with the same `session_id`. Refresh both requests and history when that
+continuation reaches a terminal state. Drop a kept request once history
+contains the settled decision, continuation, and any tool effect.
+Use the session ID as the React `key` to clear the draft and local form
+state when the panel switches chats.
+
+On HTTP 409, refresh the request. Use the recorded decision if it has
+settled. Keep a pending request available for an explicit response.
+If `onRespond` or `onClose` rejects, preserve the numeric `status` on the
+error so the UI can distinguish a conflict from a retryable failure.
+Omit `onRespond` to display all input cards as read-only. `sendDisabled` pauses
+sends and resubmissions while leaving input decisions available.
+
+The app owns its endpoints, selected session, idempotency keys, history,
+and stream connections. Call the server SDK from those endpoints. Resolve a UI
+callback after updating the relevant app state, and reject it to show a retry
+message. `renderEvent` can add app-owned context to each user message, and
+`renderReply` can render saved agent replies as Markdown or rich text.
+The default renderer displays plain text. Treat model output as untrusted in
+a custom renderer. Disable raw HTML, restrict link schemes and block remote
+images unless you explicitly trust their origin.
 
 ### Tasks
 

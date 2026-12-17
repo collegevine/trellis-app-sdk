@@ -19,6 +19,11 @@
       "types": "./dist/client.d.ts",
       "default": "./dist/client.js"
     },
+    "./agent-ui": {
+      "types": "./dist/agent-ui.d.ts",
+      "default": "./dist/agent-ui.js"
+    },
+    "./agent-ui.css": "./src/agent-ui.css",
     "./auth/rrv7-middleware": {
       "types": "./dist/auth/rrv7-middleware.d.ts",
       "default": "./dist/auth/rrv7-middleware.js"
@@ -56,9 +61,13 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "peerDependencies": {
+    "react": "^19.0.0",
     "react-router": "^7.18.2"
   },
   "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    },
     "react-router": {
       "optional": true
     }
@@ -66,7 +75,11 @@
   "devDependencies": {
     "@types/node": "^24.0.0",
     "@types/pg": "^8.20.0",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "jsdom": "31.0.1",
     "next": "^16.3.3",
+    "react-dom": "19.3.0",
     "react-router": "^7.18.2",
     "typedoc": "^0.28.20",
     "typedoc-plugin-markdown": "^4.12.0",
@@ -80,6 +93,7 @@
     "@aws-sdk/client-s3": "^3.1130.0",
     "@aws-sdk/rds-signer": "^3.1063.0",
     "@aws-sdk/s3-request-presigner": "^3.1130.0",
+    "@shadcn/react": "0.3.1",
     "pg": "^8.21.0"
   }
 }
