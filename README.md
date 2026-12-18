@@ -487,8 +487,8 @@ For a React chat panel, see [Agent chat in Trellis App UI Components](https://gi
 Keep SDK calls that use credentials in the app's server routes.
 
 An app can use several agents. A school administrator can use `list_app_agents`
-in Admin Chat to find agents with a published default revision. Save each
-agent's UUID under a name of your choice in `deploy_app`'s `config_values`.
+in Admin Chat to find available agents. Save each agent's UUID under a name
+of your choice in `deploy_app`'s `config_values`.
 The numeric `agent_id` identifies the Rails owner of the app.
 
 Create a server-side client with `agent(uuid)` for each agent. Each client
@@ -524,9 +524,7 @@ in lowercase and rejects a missing or malformed agent UUID with
 only in case count as duplicates. Idempotency keys, source filters and
 history cursors retain their exact case.
 
-Orchestrator assigns a session UUID to each chat. The first accepted turn uses
-the agent's current default revision in the school's catalog. Later turns keep
-that revision. Publishing another default affects new chats automatically.
+Orchestrator assigns a session UUID to each chat.
 The same person can resume a chat from another authorized app at the same
 school using the same agent. Signing in again or deploying an update keeps
 the chat available. Rails checks access on every request. Each new turn
@@ -539,7 +537,7 @@ deployment secret and a signed-in HQ user, school user or constituent allowed
 by the live deployment. Anonymous and impersonated sessions cannot use agent
 conversations.
 
-The agent revision defines which MCP servers the agent can use and which
+The agent's configuration determines which MCP servers it can use and which
 tools require approval. Trellis Tools checks data access for the app and the
 signed-in user or constituent. Rails requires administrator access to issue
 credentials for Trellis MCP, Tinybird, Slate, Salesforce and Databricks.
@@ -661,9 +659,9 @@ session. Reuse the IDs after redeploying the same app. Switching to another
 app before sending requires fresh uploads and UUIDs.
 
 A turn accepts up to five nonempty files totaling 10 MiB. Browser uploads
-also respect the app's file size limit. The agent revision
-must allow `mcp__attachments__read_attachment` to read
-admitted files. Conversation history includes attachment names and media types.
+also respect the app's file size limit. To read attached files, the agent
+needs access to `mcp__attachments__read_attachment`. Conversation history
+includes attachment names and media types.
 
 Keep the same session ID for the chat and use a new idempotency key of 1–128
 visible ASCII characters for each turn. Retry the same text with the same key.
@@ -681,8 +679,8 @@ fails in transit. The original execution stays in history. New entries expose
 The API rejects an active source or one with unresolved input, an ambiguous
 tool effect, or an unknown runtime outcome. After a deployment change or a
 switch to another authorized app, a user can edit or resend a completed
-turn with its authorized files. The new turn uses the session's original
-agent revision and the current caller's tool permissions.
+turn with its authorized files. The new turn uses the current caller's
+tool permissions.
 
 A person can continue the same chat from another device. If a receipt is
 lost, retry the identical message with its original key. A new login alone
