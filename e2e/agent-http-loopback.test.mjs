@@ -4,7 +4,7 @@ import { createServer } from "node:http"
 import { test } from "node:test"
 import { gzipSync } from "node:zlib"
 
-import { adoptAgentAttachment, createAgentSession, downloadAgentArtifact, listAgentSessions, submitAgentExecution, uploadAgentAttachment } from "../dist/agents.js"
+import { agent } from "../dist/index.js"
 import { SESSION_COOKIE } from "../dist/auth/cookies.js"
 import { runWithRequest } from "../dist/context.js"
 import { signedCookieHeader } from "../dist/cookies.js"
@@ -16,6 +16,10 @@ test("agent HTTP transport bounds artifact downloads and checks action origins",
   const agentId = "ceaa61f2-db7c-494e-97f7-81faccc6d93d"
   const api = "/trellis/api/v1"
   const sessionsPath = `${api}/orchestrator_agents/${agentId}/sessions`
+  const otherId = "5256b79a-3b97-468b-a7ed-88a79699aa62"
+  const otherPath = `${api}/orchestrator_agents/${otherId}/sessions`
+  const chat = agent(agentId.toUpperCase())
+  const other = agent(otherId)
   const sessionId = "6f230a1c-e5c2-4b78-9f1b-e885531c2c52"
   const redirectId = "35b7cf1c-f44a-47fc-9bbc-fd5df7df8bb9"
   const fixedArtifactId = "49e336cf-8fa0-4ee4-ae42-a6c90bd4041c"
@@ -28,7 +32,6 @@ test("agent HTTP transport bounds artifact downloads and checks action origins",
   }
   const adopted = { id: staged.attachmentId, name: staged.filename, content_type: staged.contentType, size_bytes: 10 * 1024 * 1024 }
   const created = { session_id: sessionId, created_at: "2026-12-01T00:00:00Z" }
-  let configRequests = 0
   const submissions = []
   let redirectResponses = 0
   let redirectTargetRequests = 0
@@ -42,15 +45,16 @@ test("agent HTTP transport bounds artifact downloads and checks action origins",
   await once(redirectTarget, "listening")
   t.after(() => closeServer(redirectTarget))
   const server = createServer((request, response) => {
-    if (request.url === api + "/apps-runtime/config-values") {
+    if (request.url === otherPath) {
       assert.equal(request.method, "GET")
-      assert.equal(request.headers.authorization, "Bearer tas_synthetic")
-      assert.equal(request.headers["x-deployment-secret"], undefined)
-      if (++configRequests === 1) {
-        response.writeHead(503).end("private settings error")
-      } else {
-        response.writeHead(200).end(JSON.stringify({ data: { CHAT_AGENT_ID: agentId.toUpperCase() } }))
-      }
+      assert.equal(request.headers.authorization, "Bearer tau_second")
+      assert.equal(request.headers["x-deployment-secret"], "tas_synthetic")
+      response.writeHead(200).end(JSON.stringify({ data: { sessions: [] } }))
+      return
+    }
+    if (request.url === `${otherPath}/${sessionId}`) {
+      assert.equal(request.method, "GET")
+      response.writeHead(404).end(JSON.stringify({ error: "session_not_found" }))
       return
     }
     if (request.url === sessionsPath) {
@@ -150,34 +154,44 @@ test("agent HTTP transport bounds artifact downloads and checks action origins",
   const cookie = session("tau_synthetic")
   const app = "https://demo.apps.example.test"
 
-  await t.test("retries failed settings privately and shares one lookup across signed-in users", async () => {
+  await t.test("reuses an agent client without reusing credentials across signed-in users", async () => {
     const submit = (cookie, key) => runWithRequest({
       request: new Request(app, { method: "POST", headers: { cookie, origin: app } })
-    }, () => submitAgentExecution(sessionId, { text: "synthetic prompt", idempotencyKey: key }))
+    }, () => chat.submitExecution(sessionId, { text: "synthetic prompt", idempotencyKey: key }))
     await assert.rejects(submit("", "missing"), { status: 401 })
     await assert.rejects(submit(session("tau_expired", -1), "expired"), { status: 401 })
-    assert.equal(configRequests, 0)
-    await assert.rejects(submit(cookie, "unavailable"), {
-      status: 502, body: { error: "app_config_unavailable" }
-    })
     assert.equal(submissions.length, 0)
     await Promise.all([submit(session("tau_first"), "first"), submit(session("tau_second"), "second")])
-    assert.equal(configRequests, 2)
     assert.deepEqual(submissions.sort((a, b) => a.key.localeCompare(b.key)), [
       { key: "first", authorization: "Bearer tau_first", deployment: "tas_synthetic" },
       { key: "second", authorization: "Bearer tau_second", deployment: "tas_synthetic" }
     ])
   })
 
+  await t.test("keeps concurrent agent paths separate and never retries a missing session on another agent", async () => {
+    const context = { request: new Request(app, {
+      method: "POST", headers: { cookie: session("tau_second"), origin: app }
+    }) }
+    const [turn, page] = await runWithRequest(context, () => Promise.all([
+      chat.submitExecution(sessionId, { text: "synthetic prompt", idempotencyKey: "parallel" }),
+      other.listSessions()
+    ]))
+    assert.equal(turn.session_id, sessionId)
+    assert.deepEqual(page.sessions, [])
+    await assert.rejects(runWithRequest(context, () => other.getHistory(sessionId)), {
+      status: 404, body: { error: "session_not_found" }
+    })
+  })
+
   await t.test("creates without a body and lists the same session with renewed credentials", async () => {
     const request = new Request(app, { method: "POST", headers: { cookie, origin: app } })
-    const create = () => runWithRequest({ request }, () => createAgentSession({ idempotencyKey: "open-1" }))
+    const create = () => runWithRequest({ request }, () => chat.createSession({ idempotencyKey: "open-1" }))
     assert.deepEqual(await create(), created)
     assert.deepEqual(await create(), created)
     const renewed = new Request(app, { headers: { cookie: session("tau_renewed") } })
     process.env.TRELLIS_APP_API_SECRET = "tas_redeployed"
     try {
-      const page = await runWithRequest({ request: renewed }, () => listAgentSessions({ limit: 1 }))
+      const page = await runWithRequest({ request: renewed }, () => chat.listSessions({ limit: 1 }))
       assert.deepEqual(page, { sessions: [created], next: sessionId })
     } finally {
       process.env.TRELLIS_APP_API_SECRET = "tas_synthetic"
@@ -186,13 +200,13 @@ test("agent HTTP transport bounds artifact downloads and checks action origins",
 
   await t.test("posts only the staged key and metadata and reads a 10 MiB attachment receipt", async () => {
     const request = new Request(app, { method: "POST", headers: { cookie, origin: app } })
-    const receipt = await runWithRequest({ request }, () => adoptAgentAttachment(sessionId, staged))
+    const receipt = await runWithRequest({ request }, () => chat.adoptAttachment(sessionId, staged))
     assert.deepEqual(receipt, adopted)
   })
 
   await t.test("handles fixed-length and chunked gzip using the decoded size", async () => {
     const context = { request: new Request(app, { headers: { cookie } }) }
-    const download = (id) => runWithRequest(context, () => downloadAgentArtifact(sessionId.toUpperCase(), id.toUpperCase()))
+    const download = (id) => runWithRequest(context, () => chat.downloadArtifact(sessionId.toUpperCase(), id.toUpperCase()))
     for (const id of [fixedArtifactId, chunkedArtifactId]) {
       const response = await download(id)
       assert.equal(response.headers.get("content-length"), String(bytes.length))
@@ -207,14 +221,13 @@ test("agent HTTP transport bounds artifact downloads and checks action origins",
     const start = submissions.length
     const submit = (origin, site) => runWithRequest({
       request: new Request(app, { method: "POST", headers: { cookie, origin, "sec-fetch-site": site } })
-    }, () => submitAgentExecution(sessionId, { text: "synthetic prompt", idempotencyKey: "loopback" }))
+    }, () => chat.submitExecution(sessionId, { text: "synthetic prompt", idempotencyKey: "loopback" }))
     await assert.rejects(submit("https://sibling.apps.example.test", "same-site"), {
       status: 403, body: { error: "invalid_request_origin" }
     })
     assert.equal(submissions.length, start)
     assert.equal((await submit(app, "same-origin")).id, "execution")
     assert.equal(submissions.length, start + 1)
-    assert.equal(configRequests, 2)
   })
 
   await t.test("refuses redirects from credential-bearing JSON and raw upload calls", async () => {
@@ -224,16 +237,16 @@ test("agent HTTP transport bounds artifact downloads and checks action origins",
         headers: { cookie, origin: app, "sec-fetch-site": "same-origin" }
       })
     })
-    await assert.rejects(runWithRequest(action(), () => submitAgentExecution(
+    await assert.rejects(runWithRequest(action(), () => chat.submitExecution(
       redirectId, { text: "synthetic message", idempotencyKey: "redirect" }
     )), TypeError)
-    await assert.rejects(runWithRequest(action(), () => uploadAgentAttachment(
+    await assert.rejects(runWithRequest(action(), () => chat.uploadAttachment(
       redirectId, {
         attachmentId: "f5a562c3-cf57-497e-87c2-9ca6752af591", filename: "report.txt",
         contentType: "text/plain", bytes
       }
     )), TypeError)
-    await assert.rejects(runWithRequest(action(), () => adoptAgentAttachment(redirectId, staged)), TypeError)
+    await assert.rejects(runWithRequest(action(), () => chat.adoptAttachment(redirectId, staged)), TypeError)
     assert.equal(redirectResponses, 3)
     assert.equal(redirectTargetRequests, 0)
   })

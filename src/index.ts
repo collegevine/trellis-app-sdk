@@ -57,27 +57,12 @@ export type { ApiCallLog } from "./api-log.js"
 export { getConstituentProperties } from "./constituent-properties.js"
 export type { ConstituentProperties } from "./constituent-properties.js"
 
-export {
-  adoptAgentAttachment,
-  cancelAgentExecution,
-  closeAgentConversation,
-  createAgentExecutionStreamGrant,
-  createAgentSession,
-  downloadAgentArtifact,
-  getAgentConversationHistory,
-  getAgentExecution,
-  listAgentInputRequests,
-  listAgentSessions,
-  resetAgentConversationSandbox,
-  respondToAgentInputRequest,
-  resubmitAgentExecution,
-  submitAgentExecution,
-  uploadAgentAttachment
-} from "./agents.js"
+export { agent } from "./agents.js"
 export type {
   AdoptAgentAttachmentInput,
   AgentArtifactReference,
   AgentAttachmentReference,
+  AgentClient,
   AgentConversationEntry,
   AgentConversationHistory,
   AgentConversationHistoryOptions,

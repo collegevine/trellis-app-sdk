@@ -483,31 +483,46 @@ is aborted.
 
 ### Agent conversations
 
-Apps that use the conversation SDK need an ordinary app setting called
-`CHAT_AGENT_ID`. A school administrator can use `list_app_agents` in Admin Chat
-to find an Orchestrator agent with a published default. Pass its UUID in
-`config_values.CHAT_AGENT_ID` to `deploy_app`. The numeric `agent_id` identifies
-the Rails owner of the app.
+For a React chat panel, see [Agent chat in Trellis App UI Components](https://github.com/collegevine/trellis-app-ui-components#agent-chat).
+Keep SDK calls that use credentials in the app's server routes.
 
-The SDK accepts nonzero, hyphenated UUIDs in any letter case and sends them
-in lowercase. Attachment IDs that differ only in case count as duplicates.
-Idempotency keys, source filters and history cursors retain their exact case.
+An app can use several agents. A school administrator can use `list_app_agents`
+in Admin Chat to find agents with a published default revision. Save each
+agent's UUID under a name of your choice in `deploy_app`'s `config_values`.
+The numeric `agent_id` identifies the Rails owner of the app.
 
-The SDK uses `TRELLIS_API_URL` for all three routes. For example, with
-`https://example.com/trellis/api/v1/` as the base, `getAppConfig()` reads
-`apps-runtime/config-values`, OAuth exchanges use `apps-runtime/oauth/token`,
-and chats use `orchestrator_agents/:orchestrator_agent_id/sessions`.
-Keep the deployment secret in `TRELLIS_APP_API_SECRET` on the server.
+Create a server-side client with `agent(uuid)` for each agent. Each client
+keeps the agent ID and reads credentials from the current request. For
+example, an app with admissions and financial aid chat can list both sets
+of conversations independently.
 
-Rails checks access to the requested agent at runtime. `CHAT_AGENT_ID` grants
-no permissions and does not restrict which agents the app can request.
-Keep settings on the server and choose the agent there.
+```ts
+import { agent, getAppConfig } from "@collegevine/trellis-app-sdk"
 
-Deployment applies the usual settings rules without validating the agent.
-Omit the key to inherit its value or pass JSON `null` to remove it. No
-migration is needed. Apps can omit this setting entirely if they do not use
-the conversation SDK. A missing or invalid UUID causes the SDK to return
-`422 agent_not_configured` before it contacts the conversation API.
+const { ADMISSIONS_AGENT_ID, FINANCIAL_AID_AGENT_ID } = await getAppConfig()
+if (!ADMISSIONS_AGENT_ID || !FINANCIAL_AID_AGENT_ID) {
+  throw new Error("Configure both agents before enabling chat")
+}
+
+const admissions = agent(ADMISSIONS_AGENT_ID)
+const aid = agent(FINANCIAL_AID_AGENT_ID)
+
+const [admissionsPage, aidPage] = await Promise.all([
+  admissions.listSessions(),
+  aid.listSessions()
+])
+```
+
+An app with one agent can use a single setting such as `CHAT_AGENT_ID`.
+The SDK has no special setting names. Select the client in server code
+and keep the agent UUID with the session ID so history, uploads and approvals
+use the original agent. Each call uses the current caller's permissions.
+
+Pass a nonzero, hyphenated UUID in any letter case. The SDK sends UUIDs
+in lowercase and rejects a missing or malformed agent UUID with
+`400 invalid_request` before sending a request. Attachment IDs that differ
+only in case count as duplicates. Idempotency keys, source filters and
+history cursors retain their exact case.
 
 Orchestrator assigns a session UUID to each chat. The first accepted turn uses
 the agent's current default revision in the school's catalog. Later turns keep
@@ -538,31 +553,29 @@ and agent share creation keys, so local counters can collide. Reuse a key
 only when retrying the same operation.
 
 ```ts
-import {
-  createAgentSession,
-  getAgentConversationHistory,
-  listAgentSessions,
-  submitAgentExecution
-} from "@collegevine/trellis-app-sdk"
+import { agent, getAppConfig } from "@collegevine/trellis-app-sdk"
 
-const { session_id: sessionId } = await createAgentSession({ idempotencyKey: createKey })
-const receipt = await submitAgentExecution(sessionId, {
+const { ADMISSIONS_AGENT_ID } = await getAppConfig()
+if (!ADMISSIONS_AGENT_ID) throw new Error("Admissions chat is unavailable")
+const chat = agent(ADMISSIONS_AGENT_ID)
+const { session_id: sessionId } = await chat.createSession({ idempotencyKey: createKey })
+const receipt = await chat.submitExecution(sessionId, {
   text: "Summarize the rows for this term.",
   idempotencyKey: turnId
 })
 
-const history = await getAgentConversationHistory(sessionId, { limit: 20 })
-const page = await listAgentSessions({ limit: 25 })
+const history = await chat.getHistory(sessionId, { limit: 20 })
+const page = await chat.listSessions({ limit: 25 })
 ```
 
-`listAgentSessions()` includes all creation sources after a session's first
-accepted turn. Use `listAgentSessions({ source: "current" })` to show chats
+`chat.listSessions()` includes all creation sources after a session's first
+accepted turn. Use `chat.listSessions({ source: "current" })` to show chats
 started in this app, or pass a specific source such as `app:<uuid>`.
 The filter only narrows the list. Continuing a chat leaves its original source
 unchanged. Each item contains `session_id` and `created_at`.
 The default page size is 25 and the maximum is 50. When `page.next` is present,
 pass it as `after` with the same filter to read the next page. To open a saved chat, pass its
-`session_id` to `getAgentConversationHistory`.
+`session_id` to `chat.getHistory`.
 
 ### Attach a file to an agent turn
 
@@ -599,7 +612,7 @@ const attachment = await response.json()
 ```
 
 In your authenticated `POST /chat/:sessionId/attachments` action, call
-`adoptAgentAttachment`. The platform checks the signed-in user's access to
+`chat.adoptAttachment`. The platform checks the signed-in user's access to
 the selected session and requires a key scoped to this app and session. A
 regular upload or a file staged for another session cannot be adopted.
 If your app has additional file permissions, check them before adoption.
@@ -609,31 +622,32 @@ object remains in app storage under the normal Apps retention policy after
 adoption and after the chat closes.
 
 ```ts
-import { adoptAgentAttachment } from "@collegevine/trellis-app-sdk"
+import { agent, getAppConfig } from "@collegevine/trellis-app-sdk"
 
 export async function action({ request, params }: ActionFunctionArgs) {
+  const { ADMISSIONS_AGENT_ID } = await getAppConfig()
+  if (!ADMISSIONS_AGENT_ID) return new Response("Chat unavailable", { status: 503 })
+  const chat = agent(ADMISSIONS_AGENT_ID)
   const { attachmentId, s3Key, filename, contentType } = await request.json()
-  const attachment = await adoptAgentAttachment(params.sessionId!, {
+  const attachment = await chat.adoptAttachment(params.sessionId!, {
     attachmentId, s3Key, filename, contentType
   })
   return Response.json(attachment)
 }
 ```
 
-For files generated on the server, `uploadAgentAttachment` accepts raw
+For files generated on the server, `chat.uploadAttachment` accepts raw
 bytes. Both helpers return the same attachment reference. Pass its ID in
 `attachmentIds` when submitting the turn.
 
 ```ts
-import { submitAgentExecution, uploadAgentAttachment } from "@collegevine/trellis-app-sdk"
-
-const file = await uploadAgentAttachment(sessionId, {
+const file = await chat.uploadAttachment(sessionId, {
   attachmentId: crypto.randomUUID(),
   filename: "synthetic-census.csv",
   contentType: "text/csv",
   bytes: new TextEncoder().encode("term,count\n2027,19\n")
 })
-await submitAgentExecution(sessionId, {
+await chat.submitExecution(sessionId, {
   text: "What does the census say about enrollment?",
   idempotencyKey: crypto.randomUUID(),
   attachmentIds: [file.id]
@@ -656,7 +670,7 @@ visible ASCII characters for each turn. Retry the same text with the same key.
 If the API returns `429`,
 `TrellisAppApiError.retryAfter` carries its `Retry-After` header when present.
 
-Use `resubmitAgentExecution(sessionId, executionId, options)` for a
+Use `chat.resubmitExecution(sessionId, executionId, options)` for a
 deliberate new turn based on a terminal chat execution in the selected history.
 Pass `mode: "resend"` to reuse the original text, or `mode: "edit"` with
 replacement `text`. Both preserve the authorized attachments. Use a new
@@ -673,7 +687,7 @@ agent revision and the current caller's tool permissions.
 A person can continue the same chat from another device. If a receipt is
 lost, retry the identical message with its original key. A new login alone
 does not change the result. If the server reports a conflict, check
-`getAgentConversationHistory(sessionId)` before submitting a fresh turn.
+`chat.getHistory(sessionId)` before submitting a fresh turn.
 
 Call agent actions from same-origin POST, PUT, PATCH, or DELETE routes. The SDK
 checks the incoming request's Fetch Metadata or Origin headers before
@@ -688,10 +702,8 @@ the session and execution IDs. Return the grant JSON with `Cache-Control:
 no-store`. The grant expires quickly and authorizes a read of one execution.
 
 ```ts
-import { createAgentExecutionStreamGrant } from "@collegevine/trellis-app-sdk"
-
 // Inside an authenticated app route for sessionId and executionId.
-const grant = await createAgentExecutionStreamGrant(sessionId, executionId, {
+const grant = await chat.createExecutionStreamGrant(sessionId, executionId, {
   signal: request.signal
 })
 
@@ -719,15 +731,15 @@ fresh grant and resume from the last processed event ID in `lastEventId`.
 If Orchestrator rejects an expired grant with HTTP `401`, request a fresh
 grant once. If the app's grant route returns `401` or `403`, stop and restore
 the user's app session or access. Fetch the current input state
-with `listAgentInputRequests` when a `user_input_request` event arrives.
+with `chat.listInputRequests` when a `user_input_request` event arrives.
 Replay can report `resolved` if someone already responded on another device.
 Offer response controls only for requests that are still `pending`.
-Fetch the saved result with `getAgentExecution` on a terminal event or HTTP
+Fetch the saved result with `chat.getExecution` on a terminal event or HTTP
 `204`. If the preview replay expires, the API sends HTTP `410` or a
 `replay_expired` event. Use the saved result and current input state, and
 reopen the stream without the expired cursor if the turn is still active.
 
-`getAgentExecution` reads the status once. The saved reply is available in
+`chat.getExecution` reads the status once. The saved reply is available in
 `result.text` when the API returns it. The history page contains accepted
 events, saved output, and pending input summaries. Send `next_before` as
 `before` to read older entries in the same session.
@@ -736,7 +748,7 @@ To restore pending questions and approvals after signing in or switching
 devices, read `pending_input_requests`. The summary shows the 20 oldest
 pending requests across the session, including turns outside the current
 page. For each distinct `execution_id`, call
-`listAgentInputRequests(sessionId, executionId)` from the app server. Merge
+`chat.listInputRequests(sessionId, executionId)` from the app server. Merge
 the results by request ID. Use the full details to show the questions or
 approval prompt.
 
@@ -745,7 +757,7 @@ After a decision or HTTP 409, refresh the request and history. If
 for the next ones. Paging through older turns repeats the same summary.
 
 Explicitly published files appear in each history entry's `output.artifacts`.
-Call `downloadAgentArtifact(sessionId, artifactId)`
+Call `chat.downloadArtifact(sessionId, artifactId)`
 from an authenticated app route. The SDK returns a private binary attachment
 response that the route can return to the browser.
 
@@ -755,13 +767,13 @@ response envelope limits these downloads to less than 4.5 MiB after encoding
 and headers. Serve larger files through a server route that can deliver the
 full binary attachment. [AWS Lambda quotas](https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html)
 
-Use `respondToAgentInputRequest(sessionId, executionId, requestId,
+Use `chat.respondToInputRequest(sessionId, executionId, requestId,
 response)` to answer or dismiss a question or to approve or deny a
 tool request. For `answered`, send an `answers` object with one string value
 per question ID. Either device can respond. The first decision wins.
 An identical retry returns the saved response. If another device already
 recorded a different decision, refresh the request after HTTP 409 using
-`listAgentInputRequests(sessionId, executionId)`. Follow the recorded
+`chat.listInputRequests(sessionId, executionId)`. Follow the recorded
 `continuation_execution_id` in the same session. Pending questions and
 approvals stay open until someone explicitly answers, dismisses, approves
 or denies them. Sending a message or restarting a sandbox leaves them open.
@@ -778,15 +790,15 @@ While a turn runs, `tool_progress` frames report a public tool ID, name, and
 status. After completion, read saved widgets from `result.widgets` and
 `output.widgets`.
 
-`cancelAgentExecution(sessionId, executionId)`
+`chat.cancelExecution(sessionId, executionId)`
 cancels a turn. Pending questions and tool requests remain actionable.
-Resolve each one before calling `closeAgentConversation(sessionId)`.
+Resolve each one before calling `chat.closeConversation(sessionId)`.
 A resolved approval allows closing even if the tool is still running.
 If a new request arrives during close, the server returns HTTP 409
 (`pending_inputs`) and keeps the session open. Refresh the pending requests
 before trying again. A closed session retains readable history.
 
-Use `resetAgentConversationSandbox(sessionId, { idempotencyKey })`
+Use `chat.resetConversationSandbox(sessionId, { idempotencyKey })`
 to replace the sandbox while keeping the selected session, history, and saved
 context. Reuse the key for a retry of the same reset. Generate a new key for a
 separate reset request.
@@ -1005,8 +1017,8 @@ The Rails test also posts a foreign `product_id` and expects Rails to ignore it.
 The SDK cannot send that field, so `src/missions.test.ts` checks that request
 bodies carry named inputs only.
 
-The SDK transport test uses a loopback HTTP server for compressed artifact
-downloads and action origins. Run it after building with
+The SDK transport test uses a loopback HTTP server for concurrent agents,
+credential isolation, compressed artifact downloads, and action origins. Run it after building with
 `node --test e2e/agent-http-loopback.test.mjs`.
 
 The agent conversation suite exercises the SDK against the local Rails,

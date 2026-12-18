@@ -1,31 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import {
-  adoptAgentAttachment,
-  cancelAgentExecution,
-  closeAgentConversation,
-  createAgentSession,
-  downloadAgentArtifact,
-  getAgentConversationHistory,
-  getAgentExecution,
-  listAgentInputRequests,
-  listAgentSessions,
-  createAgentExecutionStreamGrant,
-  resetAgentConversationSandbox,
-  respondToAgentInputRequest,
-  resubmitAgentExecution,
-  submitAgentExecution,
-  uploadAgentAttachment,
-  TrellisAppApiError
-} from "./index.js"
-import type { AgentInputRequest } from "./index.js"
+import { agent, TrellisAppApiError, type AgentInputRequest } from "./index.js"
 import { SESSION_COOKIE, type SessionCookie } from "./auth/cookies.js"
-import { getAppConfig } from "./config.js"
 import { runWithRequest } from "./context.js"
 import { signedCookieHeader } from "./cookies.js"
 
-vi.mock("./config.js", () => ({ getAppConfig: vi.fn() }))
-
 const AGENT_ID = "ceaa61f2-db7c-494e-97f7-81faccc6d93d"
+const OTHER_AGENT_ID = "65f03cc1-31a8-4582-bf08-5056240fc609"
+const client = agent(AGENT_ID)
 const BASE_URL = "https://api.example.com/trellis/api/v1"
 const OPERATOR_TOKEN = "tau_operator"
 const SECRET = "tas_deployment"
@@ -57,7 +38,6 @@ beforeEach(() => {
   vi.stubEnv("TRELLIS_APP_API_SECRET", SECRET)
   vi.stubEnv("TRELLIS_APP_AUTH_MODE", "authenticated")
   fetchMock.mockReset()
-  vi.mocked(getAppConfig).mockReset().mockResolvedValue({ CHAT_AGENT_ID: AGENT_ID })
 })
 
 afterEach(() => {
@@ -70,7 +50,7 @@ describe("agent sessions", () => {
 
   it("opens a session with an empty body and retries with the original key", async () => {
     fetchMock.mockImplementation(async () => jsonResponse(201, { data: session }))
-    const create = () => createAgentSession({ idempotencyKey: "open-1" })
+    const create = () => client.createSession({ idempotencyKey: "open-1" })
 
     expect(await withSession(create)).toEqual(session)
     expect(await withSession(create)).toEqual(session)
@@ -85,7 +65,7 @@ describe("agent sessions", () => {
     vi.stubEnv("TRELLIS_API_URL", "https://other.example.com:8443/gateway/trellis/api/v1/")
     fetchMock.mockResolvedValueOnce(jsonResponse(200, { data: { sessions: [] } }))
 
-    await withSession(() => listAgentSessions())
+    await withSession(() => client.listSessions())
 
     expect(fetchMock.mock.calls[0]![0]).toBe(`https://other.example.com:8443/gateway/trellis/api/v1/${SESSIONS_PATH}`)
   })
@@ -96,20 +76,20 @@ describe("agent sessions", () => {
       .mockResolvedValueOnce(jsonResponse(200, { data: { sessions: [] } }))
 
     await withSession(async () => {
-      const result = await listAgentSessions()
+      const result = await client.listSessions()
       expect(result).toEqual(page)
-      expect(await listAgentSessions({ limit: 50, after: result.next })).toEqual({ sessions: [] })
+      expect(await client.listSessions({ limit: 50, after: result.next })).toEqual({ sessions: [] })
     }, { method: "GET" })
 
     expectRequest(SESSIONS_PATH, "GET")
     expect(fetchMock.mock.calls[1]![0]).toBe(`${BASE_URL}/${SESSIONS_PATH}?limit=50&after=${SESSION_ID}`)
   })
 
-  it("normalizes the configured agent and UUID cursor without changing the source filter", async () => {
-    vi.mocked(getAppConfig).mockResolvedValue({ CHAT_AGENT_ID: AGENT_ID.toUpperCase() })
+  it("normalizes the selected agent and UUID cursor without changing the source filter", async () => {
+    const selected = agent(AGENT_ID.toUpperCase())
     fetchMock.mockResolvedValue(jsonResponse(200, { data: { sessions: [] } }))
 
-    await withSession(() => listAgentSessions({ after: SESSION_ID.replace("ff", "Ff"), source: "Client:Portal" }))
+    await withSession(() => selected.listSessions({ after: SESSION_ID.replace("ff", "Ff"), source: "Client:Portal" }))
 
     expectRequest(`${SESSIONS_PATH}?after=${SESSION_ID}&source=Client%3APortal`, "GET")
   })
@@ -118,39 +98,71 @@ describe("agent sessions", () => {
     fetchMock.mockResolvedValueOnce(jsonResponse(200, { data: { sessions: [session] } }))
       .mockResolvedValueOnce(jsonResponse(200, { data: { sessions: [] } }))
     await withSession(async () => {
-      await listAgentSessions({ source: "current" })
-      await listAgentSessions({ source: `app:${SESSION_ID}`, after: SESSION_ID })
+      await client.listSessions({ source: "current" })
+      await client.listSessions({ source: `app:${SESSION_ID}`, after: SESSION_ID })
     }, { method: "GET" })
     expectRequest(`${SESSIONS_PATH}?source=current`, "GET")
     expect(fetchMock.mock.calls[1]![0]).toBe(`${BASE_URL}/${SESSIONS_PATH}?after=${SESSION_ID}&source=app%3A${SESSION_ID}`)
   })
 
   it.each(["", "two sources", "a,b", "source\n", "x".repeat(257)])("rejects an invalid source before fetching (%#)", async source => {
-    await expect(withSession(() => listAgentSessions({ source }))).rejects.toMatchObject({ status: 400 })
-    expect(getAppConfig).not.toHaveBeenCalled()
+    await expect(withSession(() => client.listSessions({ source }))).rejects.toMatchObject({ status: 400 })
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it("uses the configured agent and propagates a session it cannot access as missing", async () => {
-    const otherAgent = "65f03cc1-31a8-4582-bf08-5056240fc609"
-    vi.mocked(getAppConfig).mockResolvedValue({ CHAT_AGENT_ID: otherAgent })
-    fetchMock.mockResolvedValue(jsonResponse(404, { error: "session_not_found" }))
+  it("keeps agents and user credentials separate across overlapping requests", async () => {
+    const other = withSession(() => agent(OTHER_AGENT_ID))
+    fetchMock.mockImplementation(async () => jsonResponse(201, { data: session }))
 
-    await expect(withSession(() => getAgentConversationHistory(SESSION_ID))).rejects.toMatchObject({ status: 404 })
-    expectRequest(`orchestrator_agents/${otherAgent}/sessions/${SESSION_ID}`, "GET")
-    expect(fetchMock).toHaveBeenCalledOnce()
+    const users = [OPERATOR_TOKEN, "tau_second"]
+    await Promise.all(users.map((accessToken, index) =>
+      withSession(async () => {
+        await Promise.resolve()
+        return Promise.all([
+          client.createSession({ idempotencyKey: `first-${index}` }),
+          other.createSession({ idempotencyKey: `second-${index}` })
+        ])
+      }, { method: "POST", site: "same-origin", accessToken })
+    ))
+
+    const requests = fetchMock.mock.calls.map(([url, init]) => {
+      const headers = new Headers(init?.headers)
+      return [url, headers.get("Authorization"), headers.get("Idempotency-Key")]
+    })
+    expect(requests).toHaveLength(4)
+    for (const [index, token] of users.entries()) {
+      expect(requests).toContainEqual([`${BASE_URL}/${SESSIONS_PATH}`, `Bearer ${token}`, `first-${index}`])
+      expect(requests).toContainEqual([
+        `${BASE_URL}/orchestrator_agents/${OTHER_AGENT_ID}/sessions`, `Bearer ${token}`, `second-${index}`
+      ])
+    }
   })
 
-  it("rejects a missing create key before reading app settings", async () => {
-    await expect(withSession(() => createAgentSession({ idempotencyKey: "" }))).rejects.toMatchObject({ status: 400 })
-    expect(getAppConfig).not.toHaveBeenCalled()
+  it("propagates wrong-agent failures for reads and writes without trying another agent", async () => {
+    const other = agent(OTHER_AGENT_ID)
+    fetchMock.mockImplementation(async () => jsonResponse(404, { error: "session_not_found" }))
+
+    await withSession(async () => {
+      const missing = { status: 404, body: { error: "session_not_found" } }
+      await expect(other.getHistory(SESSION_ID)).rejects.toMatchObject(missing)
+      await expect(other.submitExecution(SESSION_ID, EXECUTION_INPUT)).rejects.toMatchObject(missing)
+    })
+
+    const path = `${BASE_URL}/orchestrator_agents/${OTHER_AGENT_ID}/sessions/${SESSION_ID}`
+    expect(fetchMock.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([
+      [path, "GET"], [`${path}/executions`, "POST"]
+    ])
+  })
+
+  it("rejects a missing create key before fetching", async () => {
+    await expect(withSession(() => client.createSession({ idempotencyKey: "" }))).rejects.toMatchObject({ status: 400 })
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it.each([0, -1, 51, 1.5, NaN])("rejects invalid page size %s", async limit => {
     await withSession(async () => {
-      await expect(listAgentSessions({ limit })).rejects.toMatchObject({ status: 400 })
-      await expect(getAgentConversationHistory(SESSION_ID, { limit })).rejects.toMatchObject({ status: 400 })
+      await expect(client.listSessions({ limit })).rejects.toMatchObject({ status: 400 })
+      await expect(client.getHistory(SESSION_ID, { limit })).rejects.toMatchObject({ status: 400 })
     })
     expect(fetchMock).not.toHaveBeenCalled()
   })
@@ -158,8 +170,8 @@ describe("agent sessions", () => {
   it.each(["", "custom-name", "00000000-0000-0000-0000-000000000000", SESSION_ID + "/close"])(
     "rejects malformed session IDs and cursors (%#)", async sessionId => {
       await withSession(async () => {
-        await expect(listAgentSessions({ after: sessionId })).rejects.toMatchObject({ status: 400 })
-        await expect(submitAgentExecution(sessionId, EXECUTION_INPUT)).rejects.toMatchObject({ status: 400 })
+        await expect(client.listSessions({ after: sessionId })).rejects.toMatchObject({ status: 400 })
+        await expect(client.submitExecution(sessionId, EXECUTION_INPUT)).rejects.toMatchObject({ status: 400 })
       })
       expect(fetchMock).not.toHaveBeenCalled()
     }
@@ -172,8 +184,8 @@ describe("agent executions", () => {
     fetchMock.mockImplementation(async () => jsonResponse(202, { data: receipt }))
 
     await withSession(async () => {
-      expect(await submitAgentExecution(SESSION_ID, EXECUTION_INPUT)).toEqual(receipt)
-      expect(await submitAgentExecution(SESSION_ID, EXECUTION_INPUT)).toEqual(receipt)
+      expect(await client.submitExecution(SESSION_ID, EXECUTION_INPUT)).toEqual(receipt)
+      expect(await client.submitExecution(SESSION_ID, EXECUTION_INPUT)).toEqual(receipt)
     })
 
     expect(fetchMock).toHaveBeenCalledTimes(2)
@@ -193,11 +205,11 @@ describe("agent executions", () => {
     fetchMock.mockResolvedValueOnce(jsonResponse(202, { data: { id: EXECUTION_ID } }))
 
     await withSession(async () => {
-      const receipt = await uploadAgentAttachment(SESSION_ID, {
+      const receipt = await client.uploadAttachment(SESSION_ID, {
         attachmentId: ATTACHMENT_ID.toUpperCase(), bytes, filename: attachment.name, contentType: attachment.content_type
       })
       expect(receipt).toEqual(attachment)
-      await submitAgentExecution(SESSION_ID, { ...EXECUTION_INPUT, attachmentIds: [receipt.id] })
+      await client.submitExecution(SESSION_ID, { ...EXECUTION_INPUT, attachmentIds: [receipt.id] })
     })
 
     const [upload, submit] = fetchMock.mock.calls
@@ -222,7 +234,7 @@ describe("agent executions", () => {
     const attachment = { id: ATTACHMENT_ID, name: STAGED_FILE.filename, content_type: "text/csv", size_bytes: 1024 }
     fetchMock.mockImplementation(async () => jsonResponse(200, { data: attachment }))
     const record = { ...STAGED_FILE, attachmentId: ATTACHMENT_ID.toUpperCase(), privateNote: "internal" }
-    const adopt = () => adoptAgentAttachment(SESSION_ID.toUpperCase(), record)
+    const adopt = () => client.adoptAttachment(SESSION_ID.toUpperCase(), record)
 
     expect(await withSession(adopt)).toEqual(attachment)
     expect(await withSession(adopt)).toEqual(attachment)
@@ -237,7 +249,7 @@ describe("agent executions", () => {
   it("propagates an adoption refusal without trying to read the object", async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse(404, { error: "file_not_found" }))
 
-    await expect(withSession(() => adoptAgentAttachment(SESSION_ID, STAGED_FILE)))
+    await expect(withSession(() => client.adoptAttachment(SESSION_ID, STAGED_FILE)))
       .rejects.toMatchObject({ status: 404, body: { error: "file_not_found" } })
     expect(fetchMock).toHaveBeenCalledOnce()
   })
@@ -247,7 +259,7 @@ describe("agent executions", () => {
     const idempotencyKey = SESSION_ID.toUpperCase()
     fetchMock.mockResolvedValue(jsonResponse(202, { data: { id: EXECUTION_ID } }))
 
-    await withSession(() => submitAgentExecution(SESSION_ID.toUpperCase(), {
+    await withSession(() => client.submitExecution(SESSION_ID.toUpperCase(), {
       text: EXECUTION_INPUT.text, attachmentIds, idempotencyKey
     }))
 
@@ -259,7 +271,7 @@ describe("agent executions", () => {
   })
 
   it.each([ATTACHMENT_ID, ATTACHMENT_ID.toUpperCase()])("rejects duplicate attachments regardless of case (%#)", async id => {
-    await expect(withSession(() => submitAgentExecution(SESSION_ID, {
+    await expect(withSession(() => client.submitExecution(SESSION_ID, {
       ...EXECUTION_INPUT, attachmentIds: [ATTACHMENT_ID, id]
     }))).rejects.toMatchObject({ status: 400 })
     expect(fetchMock).not.toHaveBeenCalled()
@@ -268,7 +280,7 @@ describe("agent executions", () => {
   it.each(["!", "~".repeat(128)])("preserves visible ASCII idempotency keys at the length boundaries", async (idempotencyKey) => {
     fetchMock.mockResolvedValue(jsonResponse(202, { data: { id: EXECUTION_ID } }))
 
-    await withSession(() => submitAgentExecution(SESSION_ID, { ...EXECUTION_INPUT, idempotencyKey }))
+    await withSession(() => client.submitExecution(SESSION_ID, { ...EXECUTION_INPUT, idempotencyKey }))
 
     const headers = new Headers(fetchMock.mock.calls[0]![1]?.headers)
     expect(headers.get("Idempotency-Key")).toBe(idempotencyKey)
@@ -277,7 +289,7 @@ describe("agent executions", () => {
   it.each(["", " turn-1", "turn-1 ", "turn 1", "turn-1\n", "turn-1\r", "turn-1\t", "café", "\x7f", "a".repeat(129)])(
     "rejects invalid idempotency key %j before Fetch can normalize it",
     async (idempotencyKey) => {
-      await expect(withSession(() => submitAgentExecution(SESSION_ID, { ...EXECUTION_INPUT, idempotencyKey })))
+      await expect(withSession(() => client.submitExecution(SESSION_ID, { ...EXECUTION_INPUT, idempotencyKey })))
         .rejects.toMatchObject({ name: "TrellisAppApiError", status: 400, body: { error: "invalid_request" } })
 
       expect(fetchMock).not.toHaveBeenCalled()
@@ -289,7 +301,7 @@ describe("agent executions", () => {
       jsonResponse(429, { error: "execution_capacity" }, { "Retry-After": "5" })
     )
 
-    await expect(withSession(() => submitAgentExecution(SESSION_ID, EXECUTION_INPUT)))
+    await expect(withSession(() => client.submitExecution(SESSION_ID, EXECUTION_INPUT)))
       .rejects.toMatchObject({
         name: "TrellisAppApiError",
         status: 429,
@@ -309,7 +321,7 @@ describe("agent executions", () => {
     }
     fetchMock.mockResolvedValue(jsonResponse(200, { data: execution }))
 
-    expect(await withSession(() => getAgentExecution(SESSION_ID, EXECUTION_ID)))
+    expect(await withSession(() => client.getExecution(SESSION_ID, EXECUTION_ID)))
       .toEqual(execution)
     expectRequest(EXECUTION_PATH, "GET")
   })
@@ -326,8 +338,8 @@ describe("agent executions", () => {
     fetchMock.mockImplementation(async () => jsonResponse(200, { data: page }))
 
     await withSession(async () => {
-      expect(await getAgentConversationHistory(SESSION_ID)).toEqual(page)
-      expect(await getAgentConversationHistory(SESSION_ID, {
+      expect(await client.getHistory(SESSION_ID)).toEqual(page)
+      expect(await client.getHistory(SESSION_ID, {
         before: CURSOR,
         limit: 20
       })).toEqual(page)
@@ -360,7 +372,7 @@ describe("agent artifact downloads", () => {
       }
     }))
 
-    const result = await withSession(() => downloadAgentArtifact(SESSION_ID, INPUT_ID))
+    const result = await withSession(() => client.downloadArtifact(SESSION_ID, INPUT_ID))
 
     expectRequest(path, "GET", undefined, "application/octet-stream")
     expect(fetchMock.mock.calls[0]?.[1]?.redirect).toBe("error")
@@ -382,7 +394,7 @@ describe("agent artifact downloads", () => {
       headers: { "Content-Type": "application/octet-stream", "Content-Disposition": disposition, ...wireHeaders }
     }))
 
-    const result = await withSession(() => downloadAgentArtifact(SESSION_ID, INPUT_ID))
+    const result = await withSession(() => client.downloadArtifact(SESSION_ID, INPUT_ID))
 
     expect(fetchMock.mock.calls[0]?.[1]?.headers).toMatchObject({ "Accept-Encoding": "identity" })
     expect(result.headers.get("Content-Length")).toBe("3")
@@ -403,7 +415,7 @@ describe("agent artifact downloads", () => {
       headers: { "Content-Type": "application/octet-stream", "Content-Disposition": disposition }
     }))
 
-    await expect(withSession(() => downloadAgentArtifact(SESSION_ID, INPUT_ID)))
+    await expect(withSession(() => client.downloadArtifact(SESSION_ID, INPUT_ID)))
       .rejects.toMatchObject({ status: 502, body: { error: "invalid_artifact_download" } })
     expect(cancel).toHaveBeenCalledOnce()
   })
@@ -417,7 +429,7 @@ describe("agent artifact downloads", () => {
       }
     }))
 
-    const result = await withSession(() => downloadAgentArtifact(SESSION_ID, INPUT_ID))
+    const result = await withSession(() => client.downloadArtifact(SESSION_ID, INPUT_ID))
 
     await expect(result.text()).rejects.toMatchObject({ status: 502, body: { error: "invalid_artifact_download" } })
   })
@@ -433,7 +445,7 @@ describe("agent artifact downloads", () => {
       }
     }))
 
-    const result = await withSession(() => downloadAgentArtifact(SESSION_ID, INPUT_ID))
+    const result = await withSession(() => client.downloadArtifact(SESSION_ID, INPUT_ID))
 
     stream!.enqueue(new Uint8Array([1, 2, 3]))
     stream!.close()
@@ -445,9 +457,9 @@ describe("agent artifact downloads", () => {
       headers: { "Content-Type": "text/html", "Content-Disposition": 'inline; filename="bad.html"' }
     })).mockResolvedValueOnce(jsonResponse(404, { error: "not_found" }))
 
-    await expect(withSession(() => downloadAgentArtifact(SESSION_ID, INPUT_ID)))
+    await expect(withSession(() => client.downloadArtifact(SESSION_ID, INPUT_ID)))
       .rejects.toMatchObject({ status: 502, body: { error: "invalid_artifact_download" } })
-    await expect(withSession(() => downloadAgentArtifact(SESSION_ID, INPUT_ID)))
+    await expect(withSession(() => client.downloadArtifact(SESSION_ID, INPUT_ID)))
       .rejects.toMatchObject({ status: 404, body: { error: "not_found" } })
   })
 })
@@ -463,7 +475,7 @@ describe("agent execution stream grants", () => {
     const { signal } = new AbortController()
     fetchMock.mockResolvedValue(jsonResponse(200, { data: { ...grant, internal: "ignored" } }))
 
-    await expect(withSession(() => createAgentExecutionStreamGrant(SESSION_ID, EXECUTION_ID, { signal })))
+    await expect(withSession(() => client.createExecutionStreamGrant(SESSION_ID, EXECUTION_ID, { signal })))
       .resolves.toEqual(grant)
 
     expectRequest(`${EXECUTION_PATH}/stream-grant`, "POST")
@@ -473,7 +485,7 @@ describe("agent execution stream grants", () => {
   it("preserves denied access and retry hints", async () => {
     fetchMock.mockResolvedValue(jsonResponse(429, { error: "stream_capacity" }, { "Retry-After": "5" }))
 
-    await expect(withSession(() => createAgentExecutionStreamGrant(SESSION_ID, EXECUTION_ID)))
+    await expect(withSession(() => client.createExecutionStreamGrant(SESSION_ID, EXECUTION_ID)))
       .rejects.toMatchObject({ status: 429, body: { error: "stream_capacity" }, retryAfter: "5" })
   })
 
@@ -485,7 +497,7 @@ describe("agent execution stream grants", () => {
   ])("rejects invalid grants from the API", async invalid => {
     fetchMock.mockResolvedValue(jsonResponse(200, { data: { ...grant, ...invalid } }))
 
-    await expect(withSession(() => createAgentExecutionStreamGrant(SESSION_ID, EXECUTION_ID)))
+    await expect(withSession(() => client.createExecutionStreamGrant(SESSION_ID, EXECUTION_ID)))
       .rejects.toMatchObject({ status: 502, body: { error: "invalid_stream_grant" } })
   })
 })
@@ -507,7 +519,7 @@ describe("agent input and lifecycle controls", () => {
   it("lists both kinds of typed input for the pinned execution", async () => {
     fetchMock.mockResolvedValue(jsonResponse(200, { data: { user_input_requests: [question, approval] } }))
 
-    expect(await withSession(() => listAgentInputRequests(SESSION_ID, EXECUTION_ID)))
+    expect(await withSession(() => client.listInputRequests(SESSION_ID, EXECUTION_ID)))
       .toEqual([question, approval])
     expectRequest(INPUT_PATH, "GET")
   })
@@ -523,7 +535,7 @@ describe("agent input and lifecycle controls", () => {
     } satisfies AgentInputRequest
     fetchMock.mockResolvedValue(jsonResponse(200, { data: { user_input_requests: [recorded] } }))
 
-    const [request] = await withSession(() => listAgentInputRequests(SESSION_ID, EXECUTION_ID))
+    const [request] = await withSession(() => client.listInputRequests(SESSION_ID, EXECUTION_ID))
     expect(request).toEqual(recorded)
     expect(request?.kind === "tool_approval" && request.tool_effect?.status).toBe("ambiguous")
   })
@@ -533,7 +545,7 @@ describe("agent input and lifecycle controls", () => {
     const answered = { ...question, status: "resolved", response, continuation_execution_id: CONTINUATION_ID }
     fetchMock.mockResolvedValue(jsonResponse(202, { data: answered }))
 
-    expect(await withSession(() => respondToAgentInputRequest(
+    expect(await withSession(() => client.respondToInputRequest(
       SESSION_ID, EXECUTION_ID, INPUT_ID, response
     ))).toEqual(answered)
     expectRequest(`${INPUT_PATH}/${INPUT_ID}/response`, "PUT", { response })
@@ -543,7 +555,7 @@ describe("agent input and lifecycle controls", () => {
     const response = { outcome: "answered" as const, answers: { CampusID: "North" } }
     fetchMock.mockResolvedValue(jsonResponse(202, { data: { ...question, status: "resolved", response } }))
 
-    await withSession(() => respondToAgentInputRequest(
+    await withSession(() => client.respondToInputRequest(
       SESSION_ID.toUpperCase(), EXECUTION_ID.toUpperCase(), INPUT_ID.toUpperCase(), response
     ))
     expectRequest(`${INPUT_PATH}/${INPUT_ID}/response`, "PUT", { response })
@@ -556,19 +568,19 @@ describe("agent input and lifecycle controls", () => {
       .mockResolvedValueOnce(jsonResponse(409, { error: "execution_conflict" }))
       .mockResolvedValueOnce(jsonResponse(200, { data: { user_input_requests: [recorded] } }))
 
-    await expect(withSession(() => respondToAgentInputRequest(
+    await expect(withSession(() => client.respondToInputRequest(
       SESSION_ID, EXECUTION_ID, INPUT_ID, response
     ))).rejects.toMatchObject({ status: 409, body: { error: "execution_conflict" } })
     expect(fetchMock).toHaveBeenCalledOnce()
 
-    expect(await withSession(() => listAgentInputRequests(SESSION_ID, EXECUTION_ID)))
+    expect(await withSession(() => client.listInputRequests(SESSION_ID, EXECUTION_ID)))
       .toEqual([recorded])
     expect(fetchMock).toHaveBeenLastCalledWith(`${BASE_URL}/${INPUT_PATH}`,
       expect.objectContaining({ method: "GET" }))
 
     const receipt = { id: CONTINUATION_ID, session_id: SESSION_ID, accepted_at: ACCEPTED_AT }
     fetchMock.mockResolvedValueOnce(jsonResponse(202, { data: receipt }))
-    expect(await withSession(() => submitAgentExecution(SESSION_ID, EXECUTION_INPUT))).toEqual(receipt)
+    expect(await withSession(() => client.submitExecution(SESSION_ID, EXECUTION_INPUT))).toEqual(receipt)
   })
 
   it("sends a typed approval denial with an optional reason and no answers", async () => {
@@ -576,7 +588,7 @@ describe("agent input and lifecycle controls", () => {
     const denied = { ...approval, status: "resolved", response }
     fetchMock.mockResolvedValue(jsonResponse(202, { data: denied }))
 
-    expect(await withSession(() => respondToAgentInputRequest(
+    expect(await withSession(() => client.respondToInputRequest(
       SESSION_ID, EXECUTION_ID, INPUT_ID, response
     ))).toEqual(denied)
     expectRequest(`${INPUT_PATH}/${INPUT_ID}/response`, "PUT", { response })
@@ -593,15 +605,15 @@ describe("agent input and lifecycle controls", () => {
     } satisfies AgentInputRequest
     fetchMock.mockResolvedValue(jsonResponse(202, { data: request }))
 
-    expect(await withSession(() => respondToAgentInputRequest(
+    expect(await withSession(() => client.respondToInputRequest(
       SESSION_ID, EXECUTION_ID, INPUT_ID, response
     ))).toEqual(request)
     expectRequest(`${INPUT_PATH}/${INPUT_ID}/response`, "PUT", { response })
   })
 
   it.each([
-    [`${EXECUTION_PATH}/cancel`, () => cancelAgentExecution(SESSION_ID, EXECUTION_ID)],
-    [`${SESSION_PATH}/close`, () => closeAgentConversation(SESSION_ID)]
+    [`${EXECUTION_PATH}/cancel`, () => client.cancelExecution(SESSION_ID, EXECUTION_ID)],
+    [`${SESSION_PATH}/close`, () => client.closeConversation(SESSION_ID)]
   ])("treats an empty 204 from %s as success", async (path, run) => {
     fetchMock.mockResolvedValue(new Response(null, { status: 204 }))
 
@@ -612,7 +624,7 @@ describe("agent input and lifecycle controls", () => {
   it("resets a selected sandbox with a stable idempotency key", async () => {
     fetchMock.mockImplementation(async () => new Response(null, { status: 204 }))
 
-    const reset = () => resetAgentConversationSandbox(SESSION_ID, { idempotencyKey: "reset-1" })
+    const reset = () => client.resetConversationSandbox(SESSION_ID, { idempotencyKey: "reset-1" })
     await expect(withSession(reset)).resolves.toBeUndefined()
     await expect(withSession(reset)).resolves.toBeUndefined()
 
@@ -622,7 +634,7 @@ describe("agent input and lifecycle controls", () => {
   })
 
   it("requires a valid reset key", async () => {
-    await expect(withSession(() => resetAgentConversationSandbox(SESSION_ID, { idempotencyKey: "" })))
+    await expect(withSession(() => client.resetConversationSandbox(SESSION_ID, { idempotencyKey: "" })))
       .rejects.toMatchObject({ status: 400, body: { error: "invalid_request" } })
     expect(fetchMock).not.toHaveBeenCalled()
   })
@@ -630,7 +642,7 @@ describe("agent input and lifecycle controls", () => {
   it("keeps the normal typed API error for an unsuccessful control request", async () => {
     fetchMock.mockResolvedValue(jsonResponse(404, { error: "execution_not_found" }))
 
-    const failure = withSession(() => cancelAgentExecution(SESSION_ID, EXECUTION_ID))
+    const failure = withSession(() => client.cancelExecution(SESSION_ID, EXECUTION_ID))
     await expect(failure).rejects.toBeInstanceOf(TrellisAppApiError)
     await expect(failure).rejects.toMatchObject({ status: 404, body: { error: "execution_not_found" } })
   })
@@ -638,83 +650,95 @@ describe("agent input and lifecycle controls", () => {
   it("rejects an unexpected 200 HTML response instead of reporting a successful close", async () => {
     fetchMock.mockResolvedValue(new Response("<html>Sign in</html>", { status: 200 }))
 
-    await expect(withSession(() => closeAgentConversation(SESSION_ID)))
+    await expect(withSession(() => client.closeConversation(SESSION_ID)))
       .rejects.toMatchObject({ name: "TrellisAppApiError", status: 200 })
   })
 })
 
+function agentActions() {
+  return [
+    client.createSession({ idempotencyKey: "open-1" }),
+    client.adoptAttachment(SESSION_ID, STAGED_FILE),
+    client.uploadAttachment(SESSION_ID, {
+      attachmentId: ATTACHMENT_ID, filename: "note.txt", bytes: new Uint8Array([1]), contentType: "text/plain"
+    }),
+    client.submitExecution(SESSION_ID, EXECUTION_INPUT),
+    client.resubmitExecution(SESSION_ID, EXECUTION_ID, { mode: "resend", idempotencyKey: "resend-1" }),
+    client.createExecutionStreamGrant(SESSION_ID, EXECUTION_ID),
+    client.respondToInputRequest(SESSION_ID, EXECUTION_ID, INPUT_ID, { outcome: "approved" }),
+    client.cancelExecution(SESSION_ID, EXECUTION_ID),
+    client.closeConversation(SESSION_ID),
+    client.resetConversationSandbox(SESSION_ID, { idempotencyKey: "reset-1" })
+  ]
+}
+
+function allOperations() {
+  return [
+    ...agentActions(),
+    client.listSessions(),
+    client.getExecution(SESSION_ID, EXECUTION_ID),
+    client.getHistory(SESSION_ID),
+    client.downloadArtifact(SESSION_ID, INPUT_ID),
+    client.listInputRequests(SESSION_ID, EXECUTION_ID)
+  ]
+}
+
 describe("agent access", () => {
   it.each([
-    {}, { CHAT_AGENT_ID: "" }, { CHAT_AGENT_ID: AGENT_ID.toUpperCase() + " " },
-    { CHAT_AGENT_ID: "00000000-0000-0000-0000-000000000000" },
-    { CHAT_AGENT_ID: "private-value/../" + AGENT_ID }, { CHAT_AGENT_ID: AGENT_ID + "\n" },
-    { CHAT_AGENT_ID: [AGENT_ID] }
-  ])("rejects a missing or malformed setting without disclosing it or calling the agent (%#)", async (settings) => {
-    vi.mocked(getAppConfig).mockResolvedValue(settings as Record<string, string>)
-    const call = withSession(() => getAgentConversationHistory(SESSION_ID))
-    await expect(call).rejects.toMatchObject({
-      status: 422, body: { error: "agent_not_configured" },
-      message: "Set CHAT_AGENT_ID to a valid Orchestrator agent UUID"
-    })
+    undefined, null, "", AGENT_ID.toUpperCase() + " ", "00000000-0000-0000-0000-000000000000",
+    "private-value/../" + AGENT_ID, AGENT_ID + "\n", [AGENT_ID]
+  ])("rejects a malformed agent ID synchronously before fetching (%#)", id => {
+    expect(() => agent(id as string)).toThrow(expect.objectContaining({
+      name: "TrellisAppApiError", status: 400, body: { error: "invalid_request" },
+      message: "The agent ID must be a nonzero UUID"
+    }))
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it("requires a live session before reading deployment settings", async () => {
-    const request = new Request("http://localhost/")
-    await expect(runWithRequest({ request }, () => getAgentConversationHistory(SESSION_ID)))
-      .rejects.toMatchObject({ status: 401 })
-    expect(getAppConfig).not.toHaveBeenCalled()
+  it("requires a live user on each operation even after an authenticated request", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { data: { sessions: [] } }))
+    await withSession(() => client.listSessions())
+    fetchMock.mockClear()
+    const request = new Request("http://localhost/", {
+      method: "POST", headers: { Origin: "http://localhost" }
+    })
+    const calls = runWithRequest({ request }, allOperations)
+    await Promise.all(calls.map(call => expect(call).rejects.toMatchObject({ status: 401 })))
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it("rejects anonymous deployments for every operation before sending credentials", async () => {
     vi.stubEnv("TRELLIS_APP_AUTH_MODE", "anonymous")
-    const calls = [
-      createAgentSession({ idempotencyKey: "open-1" }),
-      listAgentSessions(),
-      adoptAgentAttachment(SESSION_ID, STAGED_FILE),
-      submitAgentExecution(SESSION_ID, EXECUTION_INPUT),
-      getAgentExecution(SESSION_ID, EXECUTION_ID),
-      createAgentExecutionStreamGrant(SESSION_ID, EXECUTION_ID),
-      getAgentConversationHistory(SESSION_ID),
-      listAgentInputRequests(SESSION_ID, EXECUTION_ID),
-      respondToAgentInputRequest(SESSION_ID, EXECUTION_ID, INPUT_ID, { outcome: "approved" }),
-      cancelAgentExecution(SESSION_ID, EXECUTION_ID),
-      closeAgentConversation(SESSION_ID),
-      resetAgentConversationSandbox(SESSION_ID, { idempotencyKey: "reset-1" })
-    ]
-    await Promise.all(calls.map(call => expect(call).rejects.toMatchObject({
+    await Promise.all(allOperations().map(call => expect(call).rejects.toMatchObject({
       status: 403, body: { error: "forbidden" }
     })))
-    expect(getAppConfig).not.toHaveBeenCalled()
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it.each(["00000000-0000-0000-0000-000000000000", "not-a-uuid", ATTACHMENT_ID + "\n"])(
     "rejects invalid execution, request and file UUIDs before fetching (%#)", async id => {
       await withSession(async () => {
-        await expect(getAgentExecution(SESSION_ID, id)).rejects.toMatchObject({ status: 400 })
-        await expect(respondToAgentInputRequest(SESSION_ID, EXECUTION_ID, id, { outcome: "denied" }))
+        await expect(client.getExecution(SESSION_ID, id)).rejects.toMatchObject({ status: 400 })
+        await expect(client.respondToInputRequest(SESSION_ID, EXECUTION_ID, id, { outcome: "denied" }))
           .rejects.toMatchObject({ status: 400 })
-        await expect(downloadAgentArtifact(SESSION_ID, id)).rejects.toMatchObject({ status: 400 })
-        await expect(adoptAgentAttachment(SESSION_ID, { ...STAGED_FILE, attachmentId: id }))
+        await expect(client.downloadArtifact(SESSION_ID, id)).rejects.toMatchObject({ status: 400 })
+        await expect(client.adoptAttachment(SESSION_ID, { ...STAGED_FILE, attachmentId: id }))
           .rejects.toMatchObject({ status: 400 })
-        await expect(uploadAgentAttachment(SESSION_ID, {
+        await expect(client.uploadAttachment(SESSION_ID, {
           attachmentId: id, filename: "note.txt", bytes: new Uint8Array([1]), contentType: "text/plain"
         })).rejects.toMatchObject({ status: 400 })
-        await expect(submitAgentExecution(SESSION_ID, { ...EXECUTION_INPUT, attachmentIds: [id] }))
+        await expect(client.submitExecution(SESSION_ID, { ...EXECUTION_INPUT, attachmentIds: [id] }))
           .rejects.toMatchObject({ status: 400 })
       })
-      expect(getAppConfig).not.toHaveBeenCalled()
       expect(fetchMock).not.toHaveBeenCalled()
     }
   )
 
   it("does not allow a path ID to resolve to another API route", async () => {
     await withSession(async () => {
-      await expect(getAgentConversationHistory("..")).rejects.toMatchObject({ status: 400 })
-      await expect(getAgentExecution(SESSION_ID, "..")).rejects.toMatchObject({ status: 400 })
-      await expect(respondToAgentInputRequest(
+      await expect(client.getHistory("..")).rejects.toMatchObject({ status: 400 })
+      await expect(client.getExecution(SESSION_ID, "..")).rejects.toMatchObject({ status: 400 })
+      await expect(client.respondToInputRequest(
         SESSION_ID, EXECUTION_ID, ".", { outcome: "dismissed" }
       )).rejects.toMatchObject({ status: 400 })
     })
@@ -733,50 +757,26 @@ describe("agent action origin checks", () => {
   ])("rejects untrusted action requests (%j) before making an API call", async ({ site, origin, method }) => {
     fetchMock.mockResolvedValue(jsonResponse(202, { data: { id: EXECUTION_ID } }))
 
-    await expect(withSession(() => submitAgentExecution(SESSION_ID, EXECUTION_INPUT), {
+    await expect(withSession(() => client.submitExecution(SESSION_ID, EXECUTION_INPUT), {
       method,
       ...(site && { site }),
       ...(origin && { origin })
     })).rejects.toMatchObject({ status: 403, body: { error: "invalid_request_origin" } })
-    expect(getAppConfig).not.toHaveBeenCalled()
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it("applies the origin check to every agent action", async () => {
-    const result = await withSession(() => {
-      const actions = [
-        createAgentSession({ idempotencyKey: "open-1" }),
-        adoptAgentAttachment(SESSION_ID, STAGED_FILE),
-        uploadAgentAttachment(SESSION_ID, {
-          attachmentId: ATTACHMENT_ID, filename: "note.txt", bytes: new Uint8Array([1]), contentType: "text/plain"
-        }),
-        resubmitAgentExecution(SESSION_ID, EXECUTION_ID, {
-          mode: "resend", idempotencyKey: "resend-1"
-        }),
-        createAgentExecutionStreamGrant(SESSION_ID, EXECUTION_ID),
-        respondToAgentInputRequest(SESSION_ID, EXECUTION_ID, INPUT_ID, { outcome: "approved" }),
-        cancelAgentExecution(SESSION_ID, EXECUTION_ID),
-        closeAgentConversation(SESSION_ID),
-        resetAgentConversationSandbox(SESSION_ID, { idempotencyKey: "reset-1" })
-      ]
-      return Promise.allSettled(actions)
-    }, { method: "POST", site: "same-site" })
-
-    expect(getAppConfig).not.toHaveBeenCalled()
-    expect(result).toHaveLength(9)
-    for (const outcome of result) {
-      expect(outcome).toMatchObject({
-        status: "rejected",
-        reason: { status: 403, body: { error: "invalid_request_origin" } }
-      })
-    }
+    const actions = withSession(agentActions, { method: "POST", site: "same-site" })
+    await Promise.all(actions.map(call => expect(call).rejects.toMatchObject({
+      status: 403, body: { error: "invalid_request_origin" }
+    })))
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it("allows the matching Origin when Fetch Metadata is absent", async () => {
     fetchMock.mockResolvedValue(jsonResponse(202, { data: { id: EXECUTION_ID } }))
 
-    await expect(withSession(() => submitAgentExecution(SESSION_ID, EXECUTION_INPUT), {
+    await expect(withSession(() => client.submitExecution(SESSION_ID, EXECUTION_INPUT), {
       method: "POST", origin: "http://localhost"
     })).resolves.toEqual({ id: EXECUTION_ID })
   })
@@ -784,7 +784,7 @@ describe("agent action origin checks", () => {
   it("keeps safe reads available on ordinary navigations", async () => {
     fetchMock.mockResolvedValue(jsonResponse(200, { data: { id: EXECUTION_ID } }))
 
-    await expect(withSession(() => getAgentExecution(SESSION_ID, EXECUTION_ID), {
+    await expect(withSession(() => client.getExecution(SESSION_ID, EXECUTION_ID), {
       method: "GET", site: "cross-site"
     })).resolves.toEqual({ id: EXECUTION_ID })
   })
@@ -792,10 +792,12 @@ describe("agent action origin checks", () => {
 
 function withSession<T>(
   run: () => T,
-  { method, site, origin }: { method: string; site?: string; origin?: string } = { method: "POST", site: "same-origin" }
+  { method, site, origin, accessToken = OPERATOR_TOKEN }: {
+    method: string; site?: string; origin?: string; accessToken?: string
+  } = { method: "POST", site: "same-origin" }
 ): T {
   const session: SessionCookie = {
-    accessToken: OPERATOR_TOKEN,
+    accessToken,
     expiresAt: Math.floor(Date.now() / 1000) + 300,
     user: { name: "Test operator", emailHashes: [], subjectType: "hq_user" }
   }
@@ -832,7 +834,7 @@ describe("agent execution resubmissions", () => {
   it("resends a selected execution with a stable caller key and no replacement text", async () => {
     const receipt = { id: CONTINUATION_ID, session_id: SESSION_ID, accepted_at: ACCEPTED_AT }
     fetchMock.mockImplementation(async () => jsonResponse(202, { data: receipt }))
-    const resend = () => resubmitAgentExecution(SESSION_ID, EXECUTION_ID, {
+    const resend = () => client.resubmitExecution(SESSION_ID, EXECUTION_ID, {
       mode: "resend", idempotencyKey: "resend-1"
     })
     expect(await withSession(resend)).toEqual(receipt)
@@ -845,7 +847,7 @@ describe("agent execution resubmissions", () => {
   it("sends an explicit edit without modifying the original execution", async () => {
     fetchMock.mockResolvedValue(jsonResponse(202, { data: { id: CONTINUATION_ID } }))
 
-    expect(await withSession(() => resubmitAgentExecution(SESSION_ID, EXECUTION_ID, {
+    expect(await withSession(() => client.resubmitExecution(SESSION_ID, EXECUTION_ID, {
       mode: "edit", text: "A revised message.", idempotencyKey: "edit-1"
     }))).toEqual({ id: CONTINUATION_ID })
     expectRequest(`${EXECUTION_PATH}/resubmissions`, "POST", {
@@ -854,10 +856,10 @@ describe("agent execution resubmissions", () => {
   })
 
   it("rejects an invalid edit or retry key before making the request", async () => {
-    await expect(withSession(() => resubmitAgentExecution(SESSION_ID, EXECUTION_ID, {
+    await expect(withSession(() => client.resubmitExecution(SESSION_ID, EXECUTION_ID, {
       mode: "edit", text: " ", idempotencyKey: "edit-1"
     }))).rejects.toMatchObject({ status: 400, body: { error: "invalid_request" } })
-    await expect(withSession(() => resubmitAgentExecution(SESSION_ID, EXECUTION_ID, {
+    await expect(withSession(() => client.resubmitExecution(SESSION_ID, EXECUTION_ID, {
       mode: "resend", idempotencyKey: ""
     }))).rejects.toMatchObject({ status: 400, body: { error: "invalid_request" } })
     expect(fetchMock).not.toHaveBeenCalled()

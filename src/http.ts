@@ -93,6 +93,8 @@ export async function requestNoContent(
 }
 
 export async function requestAttachment(path: string, signal?: AbortSignal): Promise<Response> {
+  // Node's fetch requests compression by default. Ask for uncompressed bytes
+  // so we can stream the attachment using its original Content-Length.
   const response = await sendRequest(path, { signal }, "application/octet-stream", "identity")
   await requireSuccess(response)
   return response
@@ -131,8 +133,8 @@ export function requireAuthenticatedMode(operation: string): void {
   throw new TrellisAppApiError(message, 403, { error: "forbidden", message })
 }
 
-// Session cookies also reach sibling app origins. Require proof of the
-// exact app origin when a browser action uses one to authorize an agent write.
+// A sibling app can submit a form to this app. The browser can attach this
+// app's host-only cookie to that same-site POST, so require the exact origin.
 export function isSameOriginAction({ url, headers, method }: Request): boolean {
   const site = headers.get("Sec-Fetch-Site")
   const origin = headers.get("Origin")

@@ -13,7 +13,7 @@ const LOCAL_PILOT_SCHOOL = "20000000-0000-4000-8000-000000000007"
 const TERMINAL_STATES = new Set(["completed", "failed", "canceled"])
 const TURN_TIMEOUT_MS = 45_000
 
-function operatorFixture() {
+async function operatorFixture() {
   const path = process.env.APP_AGENT_CONVERSATION_FIXTURE
   assert.ok(path, "Set APP_AGENT_CONVERSATION_FIXTURE to the local pilot fixture-public.json")
   const fixture = JSON.parse(readFileSync(path, "utf8"))
@@ -54,18 +54,20 @@ function operatorFixture() {
     .signedCookieHeader({ name: SESSION_COOKIE, value: session, maxAgeSeconds: 300 })
     .split(";")[0]
 
+  const { CHAT_AGENT_ID } = await sdk.getAppConfig()
+  const chat = sdk.agent(CHAT_AGENT_ID)
   return async (fn) => {
     const request = new Request("http://localhost/", {
       method: "POST",
       headers: { cookie, Origin: "http://localhost" }
     })
-    return runWithRequest({ request }, fn)
+    return runWithRequest({ request }, () => fn(chat))
   }
 }
 
 function waitForTerminal(asOperator, sessionId, executionId, expectedStatus) {
   return pollUntil(
-    () => asOperator(() => sdk.getAgentExecution(sessionId, executionId)),
+    () => asOperator(chat => chat.getExecution(sessionId, executionId)),
     (execution) => {
       if (!TERMINAL_STATES.has(execution.status)) return false
       assert.equal(execution.id, executionId)
@@ -78,7 +80,7 @@ function waitForTerminal(asOperator, sessionId, executionId, expectedStatus) {
 
 async function checkTypedQuestion(asOperator, sessionId, questionExecution) {
   const listRequests = () => asOperator(
-    () => sdk.listAgentInputRequests(sessionId, questionExecution)
+    chat => chat.listInputRequests(sessionId, questionExecution)
   )
   const [request] = await pollUntil(
     listRequests,
@@ -92,10 +94,10 @@ async function checkTypedQuestion(asOperator, sessionId, questionExecution) {
   assert.ok(question.options.some(({ label }) => label === "Yes"))
 
   await waitForTerminal(asOperator, sessionId, questionExecution, "completed")
-  const waiting = await asOperator(() => sdk.getAgentConversationHistory(sessionId))
+  const waiting = await asOperator(chat => chat.getHistory(sessionId))
   assert.deepEqual(waiting.pending_input_requests.map(({ id }) => id), [request.id])
 
-  const respond = (response) => asOperator(() => sdk.respondToAgentInputRequest(
+  const respond = (response) => asOperator(chat => chat.respondToInputRequest(
     sessionId, questionExecution, request.id, response
   ))
   const answer = { outcome: "answered", answers: { [question.id]: "Yes" } }
@@ -118,7 +120,7 @@ async function checkTypedQuestion(asOperator, sessionId, questionExecution) {
 
 async function checkPagedHistory(asOperator, sessionId, expectedOrder) {
   const read = (options) => asOperator(
-    () => sdk.getAgentConversationHistory(sessionId, options)
+    chat => chat.getHistory(sessionId, options)
   )
   const overview = await read()
   assert.equal(overview.session_id, sessionId)
@@ -141,7 +143,7 @@ async function checkApprovalDecisions(asOperator, sessionId, executionId, seeder
   execFileSync(seeder, [executionId], { timeout: 9_000, stdio: "pipe" })
 
   const requests = await asOperator(
-    () => sdk.listAgentInputRequests(sessionId, executionId)
+    chat => chat.listInputRequests(sessionId, executionId)
   )
   const names = new Map(requests.map((request) => [request.tool_approval.tool_name, request]))
   assert.equal(names.size, 2)
@@ -155,7 +157,7 @@ async function checkApprovalDecisions(asOperator, sessionId, executionId, seeder
     assert.equal(request.status, "pending")
     assert.deepEqual(request.tool_approval.arguments, { source: "local test fixture" })
     const decision = { outcome, reason: "synthetic fixture decision" }
-    const respond = () => asOperator(() => sdk.respondToAgentInputRequest(
+    const respond = () => asOperator(chat => chat.respondToInputRequest(
       sessionId, executionId, request.id, decision
     ))
     const accepted = await respond()
@@ -179,7 +181,7 @@ async function checkActiveCancellation(t, asOperator, sessionId, submit) {
   const executionId = receipt.id
   assert.equal(receipt.session_id, sessionId)
   await pollUntil(
-    () => asOperator(() => sdk.getAgentExecution(sessionId, executionId)),
+    () => asOperator(chat => chat.getExecution(sessionId, executionId)),
     (execution) => {
       assert.ok(!TERMINAL_STATES.has(execution.status), "Model finished before cancellation")
       return execution.status === "running" &&
@@ -195,7 +197,7 @@ async function checkActiveCancellation(t, asOperator, sessionId, submit) {
   }, async () => {
     approvalContinuationIds = await checkApprovalDecisions(asOperator, sessionId, executionId, seeder)
   })
-  const cancel = () => asOperator(() => sdk.cancelAgentExecution(sessionId, executionId))
+  const cancel = () => asOperator(chat => chat.cancelExecution(sessionId, executionId))
   assert.equal(await cancel(), undefined)
   assert.equal(await cancel(), undefined)
   await waitForTerminal(asOperator, sessionId, executionId, "canceled")
@@ -205,19 +207,19 @@ async function checkActiveCancellation(t, asOperator, sessionId, submit) {
 test("an app signs in and drives a protected agent conversation end to end", {
   timeout: 180_000
 }, async (t) => {
-  const asOperator = operatorFixture()
+  const asOperator = await operatorFixture()
   const createKey = randomUUID()
-  const create = () => asOperator(() => sdk.createAgentSession({ idempotencyKey: createKey }))
+  const create = () => asOperator(chat => chat.createSession({ idempotencyKey: createKey }))
   const session = await create()
   const sessionId = session.session_id
   assert.match(sessionId, /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/)
   assert.ok(session.created_at)
   assert.deepEqual(await create(), session)
-  const history = (options) => asOperator(() => sdk.getAgentConversationHistory(sessionId, options))
+  const history = (options) => asOperator(chat => chat.getHistory(sessionId, options))
   const submit = (text, idempotencyKey = randomUUID()) => asOperator(
-    () => sdk.submitAgentExecution(sessionId, { text, idempotencyKey })
+    chat => chat.submitExecution(sessionId, { text, idempotencyKey })
   )
-  await assertApiError(asOperator(() => sdk.getAgentConversationHistory(randomUUID())), 404)
+  await assertApiError(asOperator(chat => chat.getHistory(randomUUID())), 404)
 
   const idempotencyKey = randomUUID()
   const input = "AP2560 fixture initial"
@@ -229,7 +231,7 @@ test("an app signs in and drives a protected agent conversation end to end", {
 
   const initial = await waitForTerminal(asOperator, sessionId, first.id, "completed")
   assert.equal(initial.result.text, "AP2560_QUERY_CONFIRMED_initial")
-  const { sessions } = await asOperator(() => sdk.listAgentSessions({ limit: 50 }))
+  const { sessions } = await asOperator(chat => chat.listSessions({ limit: 50 }))
   assert.ok(sessions.some(item => item.session_id === sessionId))
   const opening = await history()
   assert.equal(opening.session_id, first.session_id)
@@ -237,20 +239,20 @@ test("an app signs in and drives a protected agent conversation end to end", {
   assert.equal(opening.entries[0].output.text, initial.result.text)
 
   await assertApiError(
-    asOperator(() => sdk.getAgentExecution(randomUUID(), first.id)),
+    asOperator(chat => chat.getExecution(randomUUID(), first.id)),
     404
   )
   await assertApiError(
-    Promise.resolve().then(() => runWithRequest(
+    asOperator(chat => runWithRequest(
       { request: new Request("http://localhost/") },
-      () => sdk.getAgentExecution(sessionId, first.id)
+      () => chat.getExecution(sessionId, first.id)
     )),
     401
   )
   const deploymentSecret = process.env.TRELLIS_APP_API_SECRET
   try {
     process.env.TRELLIS_APP_API_SECRET = `tas_${randomUUID()}`
-    await assertApiError(asOperator(() => sdk.getAgentExecution(sessionId, first.id)), 401)
+    await assertApiError(asOperator(chat => chat.getExecution(sessionId, first.id)), 401)
   } finally {
     process.env.TRELLIS_APP_API_SECRET = deploymentSecret
   }
@@ -264,7 +266,7 @@ test("an app signs in and drives a protected agent conversation end to end", {
   const { canceledId, approvalContinuationIds } = await checkActiveCancellation(
     t, asOperator, sessionId, submit
   )
-  const close = () => asOperator(() => sdk.closeAgentConversation(sessionId))
+  const close = () => asOperator(chat => chat.closeConversation(sessionId))
   assert.equal(await close(), undefined)
   assert.equal(await close(), undefined)
   const closed = await history()

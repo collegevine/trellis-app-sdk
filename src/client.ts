@@ -15,7 +15,7 @@ export interface UploadProgress {
 
 /** Options for {@link uploadFile}. */
 export interface UploadOptions {
-  /** Scope a chat attachment to this session for server-side `adoptAgentAttachment`. */
+  /** Scope a chat attachment to this session for server-side `agent(agentId).adoptAttachment`. */
   agentSessionId?: string
   /** Called as bytes reach S3. Fires on every network progress event. */
   onProgress?: (progress: UploadProgress) => void
