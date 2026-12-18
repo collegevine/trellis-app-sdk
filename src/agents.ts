@@ -494,53 +494,36 @@ async function artifactResponse(response: Response, signal?: AbortSignal): Promi
     await response.body?.cancel().catch(() => {})
     throw invalidArtifactDownload()
   }
-  const bounded = boundArtifactBody(response.body, expectedBytes)
-  // Stream identity responses with a verified header. Buffer only when we
-  // need to determine the decoded size before committing a response.
-  const attachment = expectedBytes === undefined
-    ? await bufferArtifactBody(bounded, signal)
-    : { body: bounded, size: expectedBytes }
-  return new Response(attachment.body, {
+  const bytes = await readArtifactBody(response.body, expectedBytes, signal)
+  return new Response(bytes, {
     headers: {
       "Content-Type": "application/octet-stream",
       "Content-Disposition": disposition,
-      "Content-Length": String(attachment.size),
+      "Content-Length": String(bytes.byteLength),
       "Cache-Control": "private, no-store, no-transform",
       "X-Content-Type-Options": "nosniff"
     }
   })
 }
 
-function boundArtifactBody(
+async function readArtifactBody(
   body: ReadableStream<Uint8Array> | null,
-  expectedBytes: number | undefined
-): ReadableStream<Uint8Array> | null {
-  if (body === null) {
-    if (expectedBytes) throw invalidArtifactDownload()
-    return null
-  }
-
+  expectedBytes: number | undefined,
+  signal?: AbortSignal
+): Promise<ArrayBuffer> {
   const limit = expectedBytes ?? MAX_ARTIFACT_BYTES
   let size = 0
-  return body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
-    transform(chunk, controller) {
-      size += chunk.byteLength
-      if (size > limit) throw invalidArtifactDownload()
-      controller.enqueue(chunk)
-    },
-    flush() {
-      if (expectedBytes !== undefined && size !== expectedBytes) throw invalidArtifactDownload()
-    }
-  }))
-}
-
-async function bufferArtifactBody(
-  body: ReadableStream<Uint8Array> | null,
-  signal: AbortSignal | undefined
-): Promise<{ body: ArrayBuffer; size: number }> {
   try {
-    const bytes = await new Response(body).arrayBuffer()
-    return { body: bytes, size: bytes.byteLength }
+    const bounded = body?.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        size += chunk.byteLength
+        if (size > limit) throw invalidArtifactDownload()
+        controller.enqueue(chunk)
+      }
+    }), { signal })
+    const bytes = await new Response(bounded).arrayBuffer()
+    if (expectedBytes !== undefined && bytes.byteLength !== expectedBytes) throw invalidArtifactDownload()
+    return bytes
   } catch (error) {
     if (signal?.aborted || error instanceof TrellisAppApiError) throw error
     throw invalidArtifactDownload()

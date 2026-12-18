@@ -359,13 +359,14 @@ describe("agent executions", () => {
 describe("agent artifact downloads", () => {
   const path = `${SESSION_PATH}/artifacts/${INPUT_ID}`
   const disposition = 'attachment; filename="report.html"'
+  const headers = { "Content-Type": "application/octet-stream", "Content-Disposition": disposition }
+  const invalidDownload = { status: 502, body: { error: "invalid_artifact_download" } }
 
   it("returns a private binary attachment under the user's selected history", async () => {
     const body = new Uint8Array([0, 128, 255])
     fetchMock.mockResolvedValue(new Response(body, {
       headers: {
-        "Content-Type": "application/octet-stream",
-        "Content-Disposition": disposition,
+        ...headers,
         "Content-Length": "3",
         "X-Internal-Object-Key": "private-key",
         "Set-Cookie": "internal=never-forward",
@@ -376,6 +377,7 @@ describe("agent artifact downloads", () => {
 
     expectRequest(path, "GET", undefined, "application/octet-stream")
     expect(fetchMock.mock.calls[0]?.[1]?.redirect).toBe("error")
+    expect(new Headers(fetchMock.mock.calls[0]![1]?.headers).has("Accept-Encoding")).toBe(false)
     expect(result.headers.get("Content-Type")).toBe("application/octet-stream")
     expect(result.headers.get("Content-Disposition")).toBe(disposition)
     expect(result.headers.get("Content-Length")).toBe("3")
@@ -390,13 +392,10 @@ describe("agent artifact downloads", () => {
     {},
     { "Content-Encoding": "gzip", "Content-Length": "23" }
   ])("returns decoded attachment bytes with the actual length (%j)", async (wireHeaders) => {
-    fetchMock.mockResolvedValue(new Response("abc", {
-      headers: { "Content-Type": "application/octet-stream", "Content-Disposition": disposition, ...wireHeaders }
-    }))
+    fetchMock.mockResolvedValue(new Response("abc", { headers: { ...headers, ...wireHeaders } }))
 
     const result = await withSession(() => client.downloadArtifact(SESSION_ID, INPUT_ID))
 
-    expect(fetchMock.mock.calls[0]?.[1]?.headers).toMatchObject({ "Accept-Encoding": "identity" })
     expect(result.headers.get("Content-Length")).toBe("3")
     expect(result.headers.get("Content-Encoding")).toBeNull()
     expect(await result.text()).toBe("abc")
@@ -411,45 +410,66 @@ describe("agent artifact downloads", () => {
       },
       cancel
     })
-    fetchMock.mockResolvedValue(new Response(body, {
-      headers: { "Content-Type": "application/octet-stream", "Content-Disposition": disposition }
-    }))
+    fetchMock.mockResolvedValue(new Response(body, { headers }))
 
     await expect(withSession(() => client.downloadArtifact(SESSION_ID, INPUT_ID)))
-      .rejects.toMatchObject({ status: 502, body: { error: "invalid_artifact_download" } })
+      .rejects.toMatchObject(invalidDownload)
     expect(cancel).toHaveBeenCalledOnce()
   })
 
-  it.each(["2", "5"])("rejects a streamed identity body whose actual length differs from %s", async (declaredLength) => {
+  it.each(["2", "5", "3.0", "3e0", "-3", "3, 3", ""])("rejects length %j before returning a response", async (declaredLength) => {
     fetchMock.mockResolvedValue(new Response("abc", {
-      headers: {
-        "Content-Type": "application/octet-stream",
-        "Content-Disposition": disposition,
-        "Content-Length": declaredLength
-      }
+      headers: { ...headers, "Content-Length": declaredLength }
     }))
 
-    const result = await withSession(() => client.downloadArtifact(SESSION_ID, INPUT_ID))
-
-    await expect(result.text()).rejects.toMatchObject({ status: 502, body: { error: "invalid_artifact_download" } })
+    await expect(withSession(() => client.downloadArtifact(SESSION_ID, INPUT_ID)))
+      .rejects.toMatchObject(invalidDownload)
   })
 
-  it("preserves streaming for responses with an identity length", async () => {
-    let stream: ReadableStreamDefaultController<Uint8Array> | undefined
-    const body = new ReadableStream<Uint8Array>({ start(controller) { stream = controller } })
+  it("cancels an oversized declared attachment before reading it", async () => {
+    const cancel = vi.fn()
+    const body = new ReadableStream({ pull(controller) { controller.close() }, cancel }, { highWaterMark: 0 })
     fetchMock.mockResolvedValue(new Response(body, {
-      headers: {
-        "Content-Type": "application/octet-stream",
-        "Content-Disposition": disposition,
-        "Content-Length": "3"
-      }
+      headers: { ...headers, "Content-Length": String(10 * 1024 * 1024 + 1) }
     }))
+
+    await expect(withSession(() => client.downloadArtifact(SESSION_ID, INPUT_ID)))
+      .rejects.toMatchObject(invalidDownload)
+    expect(cancel).toHaveBeenCalledOnce()
+  })
+
+  it("accepts exactly 10 MiB across multiple chunks", async () => {
+    const limit = 10 * 1024 * 1024
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new Uint8Array(limit - 1))
+        controller.enqueue(new Uint8Array([255]))
+        controller.close()
+      }
+    })
+    fetchMock.mockResolvedValue(new Response(body, { headers: { ...headers, "Content-Length": String(limit) } }))
 
     const result = await withSession(() => client.downloadArtifact(SESSION_ID, INPUT_ID))
 
-    stream!.enqueue(new Uint8Array([1, 2, 3]))
-    stream!.close()
-    expect(new Uint8Array(await result.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]))
+    expect(result.headers.get("Content-Length")).toBe(String(limit))
+    const bytes = new Uint8Array(await result.arrayBuffer())
+    expect(bytes.byteLength).toBe(limit)
+    expect(bytes.at(-1)).toBe(255)
+  })
+
+  it("preserves caller cancellation while reading the attachment", async () => {
+    const abort = new AbortController()
+    const body = new ReadableStream({
+      pull(controller) {
+        abort.abort()
+        controller.close()
+      }
+    }, { highWaterMark: 0 })
+    fetchMock.mockResolvedValue(new Response(body, { headers }))
+
+    await expect(withSession(() => client.downloadArtifact(SESSION_ID, INPUT_ID, { signal: abort.signal })))
+      .rejects.toMatchObject({ name: "AbortError" })
+    expect(fetchMock.mock.calls[0]![1]?.signal).toBe(abort.signal)
   })
 
   it("rejects inline content and preserves authorization errors", async () => {
@@ -458,7 +478,7 @@ describe("agent artifact downloads", () => {
     })).mockResolvedValueOnce(jsonResponse(404, { error: "not_found" }))
 
     await expect(withSession(() => client.downloadArtifact(SESSION_ID, INPUT_ID)))
-      .rejects.toMatchObject({ status: 502, body: { error: "invalid_artifact_download" } })
+      .rejects.toMatchObject(invalidDownload)
     await expect(withSession(() => client.downloadArtifact(SESSION_ID, INPUT_ID)))
       .rejects.toMatchObject({ status: 404, body: { error: "not_found" } })
   })

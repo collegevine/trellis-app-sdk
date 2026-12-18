@@ -22,6 +22,7 @@ test("agent HTTP transport bounds artifact downloads and checks action origins",
   const other = agent(otherId)
   const sessionId = "6f230a1c-e5c2-4b78-9f1b-e885531c2c52"
   const redirectId = "35b7cf1c-f44a-47fc-9bbc-fd5df7df8bb9"
+  const plainArtifactId = "cc8cdd34-6f2d-44f3-9fe7-a9d6bc35083e"
   const fixedArtifactId = "49e336cf-8fa0-4ee4-ae42-a6c90bd4041c"
   const chunkedArtifactId = "d667f310-7c3b-4c15-a326-cb7a6be71f3f"
   const oversizedArtifactId = "209420c7-95ad-43db-ac93-b064cd857b19"
@@ -35,7 +36,6 @@ test("agent HTTP transport bounds artifact downloads and checks action origins",
   const submissions = []
   let redirectResponses = 0
   let redirectTargetRequests = 0
-  const encodings = []
   const redirectTarget = createServer((request, response) => {
     redirectTargetRequests++
     request.resume()
@@ -113,22 +113,23 @@ test("agent HTTP transport bounds artifact downloads and checks action origins",
     assert.equal(request.method, "GET")
     assert.equal(request.headers.authorization, "Bearer tau_synthetic")
     assert.equal(request.headers["x-deployment-secret"], "tas_synthetic")
-    encodings.push(request.headers["accept-encoding"])
     const headers = {
       "Content-Type": "application/octet-stream",
-      "Content-Disposition": 'attachment; filename="report.txt"',
-      "Content-Encoding": "gzip"
+      "Content-Disposition": 'attachment; filename="report.txt"'
     }
+    const gzipHeaders = { ...headers, "Content-Encoding": "gzip" }
     const { pathname } = new URL(request.url, "http://127.0.0.1")
-    if (pathname.endsWith(`/artifacts/${oversizedArtifactId}`)) {
-      response.writeHead(200, { ...headers, "Content-Length": oversized.length }).end(oversized)
+    if (pathname.endsWith(`/artifacts/${plainArtifactId}`)) {
+      response.writeHead(200, { ...headers, "Content-Length": bytes.length }).end(bytes)
+    } else if (pathname.endsWith(`/artifacts/${oversizedArtifactId}`)) {
+      response.writeHead(200, { ...gzipHeaders, "Content-Length": oversized.length }).end(oversized)
     } else if (pathname.endsWith(`/artifacts/${chunkedArtifactId}`)) {
-      response.writeHead(200, headers)
+      response.writeHead(200, gzipHeaders)
       response.write(compressed.subarray(0, 12))
       response.end(compressed.subarray(12))
     } else {
       assert.equal(pathname, `${sessionsPath}/${sessionId}/artifacts/${fixedArtifactId}`)
-      response.writeHead(200, { ...headers, "Content-Length": compressed.length }).end(compressed)
+      response.writeHead(200, { ...gzipHeaders, "Content-Length": compressed.length }).end(compressed)
     }
   })
   server.listen(0, "127.0.0.1")
@@ -204,17 +205,17 @@ test("agent HTTP transport bounds artifact downloads and checks action origins",
     assert.deepEqual(receipt, adopted)
   })
 
-  await t.test("handles fixed-length and chunked gzip using the decoded size", async () => {
+  await t.test("bounds plain and gzip downloads by decoded size, including chunked gzip", async () => {
     const context = { request: new Request(app, { headers: { cookie } }) }
     const download = (id) => runWithRequest(context, () => chat.downloadArtifact(sessionId.toUpperCase(), id.toUpperCase()))
-    for (const id of [fixedArtifactId, chunkedArtifactId]) {
+    for (const id of [plainArtifactId, fixedArtifactId, chunkedArtifactId]) {
       const response = await download(id)
       assert.equal(response.headers.get("content-length"), String(bytes.length))
       assert.equal(response.headers.get("content-encoding"), null)
+      assert.equal(response.headers.get("cache-control"), "private, no-store, no-transform")
       assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes)
     }
     await assert.rejects(download(oversizedArtifactId), { status: 502, body: { error: "invalid_artifact_download" } })
-    assert.deepEqual(encodings, ["identity", "identity", "identity"])
   })
 
   await t.test("rejects a same-site sibling and forwards a same-origin submit", async () => {

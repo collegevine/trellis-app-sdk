@@ -93,9 +93,7 @@ export async function requestNoContent(
 }
 
 export async function requestAttachment(path: string, signal?: AbortSignal): Promise<Response> {
-  // Node's fetch requests compression by default. Ask for uncompressed bytes
-  // so we can stream the attachment using its original Content-Length.
-  const response = await sendRequest(path, { signal }, "application/octet-stream", "identity")
+  const response = await sendRequest(path, { signal }, "application/octet-stream")
   await requireSuccess(response)
   return response
 }
@@ -103,8 +101,7 @@ export async function requestAttachment(path: string, signal?: AbortSignal): Pro
 function sendRequest(
   path: string,
   options: RequestOptions,
-  accept = "application/json",
-  acceptEncoding?: "identity"
+  accept = "application/json"
 ): Promise<Response> {
   const baseUrl = readEnv(ENV_TRELLIS_API_URL)
 
@@ -112,7 +109,6 @@ function sendRequest(
     ...authHeaders(options.withDeploymentSecret),
     Accept: accept
   }
-  if (acceptEncoding !== undefined) headers["Accept-Encoding"] = acceptEncoding
   if (options.body !== undefined) headers["Content-Type"] = "application/json"
   if (options.idempotencyKey !== undefined) headers["Idempotency-Key"] = options.idempotencyKey
 
