@@ -6,7 +6,7 @@ import { runWithRequest } from "../dist/context.js"
 
 const API_URL =
   process.env.TRELLIS_E2E_API_URL ??
-  "http://localhost:3000/trellis/apps/api/v1/"
+  "http://localhost:3000/trellis/api/v1/"
 
 const FUNCTION = {
   dataSchema: process.env.TRELLIS_E2E_FUNCTION_SCHEMA ?? "ontology_v2",
@@ -82,7 +82,7 @@ function setUp() {
   const subjectId = process.env.TRELLIS_E2E_SUBJECT_ID?.trim()
   assert.ok(subjectId, "Set TRELLIS_E2E_SUBJECT_ID to the function subject's entity key")
 
-  process.env.TRELLIS_APP_API_URL = API_URL
+  process.env.TRELLIS_API_URL = API_URL
   process.env.TRELLIS_APP_AUTH_MODE = "authenticated"
   process.env.TRELLIS_APP_API_SECRET = deploymentSecret
   process.env.TRELLIS_APP_COOKIE_SIGNING_KEY ??= "ab".repeat(32)

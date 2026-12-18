@@ -1,6 +1,6 @@
 import {
   AUTH_MODE_AUTHENTICATED,
-  ENV_TRELLIS_APP_API_URL,
+  ENV_TRELLIS_API_URL,
   ENV_TRELLIS_APP_API_SECRET,
   readAuthMode,
   readEnv
@@ -38,7 +38,7 @@ export interface RequestOptions {
   withDeploymentSecret?: boolean
 }
 
-// Calls the Trellis App API at `path`, parses the `{ data: ... }` envelope, and
+// Calls the Trellis API at `path`, parses the `{ data: ... }` envelope, and
 // returns the unwrapped payload. Throws TrellisAppApiError on any non-2xx
 // response or when a 2xx body fails to parse as JSON. The credentials depend on
 // the deployment's auth mode:
@@ -68,7 +68,7 @@ export async function requestEnvelope<T, M>(
   path: string,
   options: RequestOptions = {}
 ): Promise<{ data: T; meta: M }> {
-  const baseUrl = readEnv(ENV_TRELLIS_APP_API_URL)
+  const baseUrl = readEnv(ENV_TRELLIS_API_URL)
 
   const headers: Record<string, string> = {
     ...authHeaders(options.withDeploymentSecret),
@@ -84,14 +84,13 @@ export async function requestEnvelope<T, M>(
   return parseEnvelope<T, M>(response)
 }
 
-// Throws the 401 the API would return, without calling it, for operations
-// that accept only a signed-in user's token (`AppSession`). Sending the
-// deployment secret of an anonymous deployment to them can only fail, so the
-// secret is never sent.
+// Throws the 403 the API would return, without calling it, for operations
+// that refuse an App with nobody signed in. Sending the deployment secret of an
+// anonymous deployment to them can only fail, so the secret is never sent.
 export function requireAuthenticatedMode(operation: string): void {
   if (readAuthMode() === AUTH_MODE_AUTHENTICATED) return
   const message = `${operation} requires an authenticated Trellis App session`
-  throw new TrellisAppApiError(message, 401, { error: "unauthorized", message })
+  throw new TrellisAppApiError(message, 403, { error: "forbidden", message })
 }
 
 // Drops keys whose value is `undefined`, so optional fields the caller left
@@ -116,7 +115,7 @@ export function queryString(
   return encoded ? `?${encoded}` : ""
 }
 
-// Calls the Trellis App API at `path` with a raw file body (not JSON), used
+// Calls the Trellis API at `path` with a raw file body (not JSON), used
 // for file uploads and exports. Same auth, envelope unwrapping, and error
 // handling as `request`; the caller supplies the Content-Type.
 export async function requestRaw<T>(
@@ -125,7 +124,7 @@ export async function requestRaw<T>(
   contentType: string,
   method: "POST" | "PUT" = "POST"
 ): Promise<T> {
-  const baseUrl = readEnv(ENV_TRELLIS_APP_API_URL)
+  const baseUrl = readEnv(ENV_TRELLIS_API_URL)
 
   const response = await loggedApiFetch(joinUrl(baseUrl, path), {
     method,

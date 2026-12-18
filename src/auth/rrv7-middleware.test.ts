@@ -21,7 +21,7 @@ const API_SECRET = "tau_chewbacca"
 function stubAuthMode(mode: "authenticated" | "anonymous"): void {
   vi.stubEnv("TRELLIS_APP_AUTH_MODE", mode)
   vi.stubEnv("TRELLIS_APP_AUTHORIZE_URL", AUTHORIZE_URL)
-  vi.stubEnv("TRELLIS_APP_API_URL", API_URL)
+  vi.stubEnv("TRELLIS_API_URL", API_URL)
   vi.stubEnv("TRELLIS_APP_API_SECRET", API_SECRET)
 }
 
@@ -242,7 +242,7 @@ describe("withAuth in authenticated mode", () => {
 
     expect(fetchSpy).toHaveBeenCalledTimes(1)
     const [tokenUrl, tokenInit] = fetchSpy.mock.calls[0]!
-    expect(tokenUrl).toBe(`${API_URL}/oauth/token`)
+    expect(tokenUrl).toBe(`${API_URL}/apps-runtime/oauth/token`)
     const tokenBody = JSON.parse(tokenInit!.body as string)
     expect(tokenBody).toEqual({
       code: "one-time-code",

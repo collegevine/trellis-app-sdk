@@ -126,9 +126,9 @@ const OPERATION = "Tasks"
  * @param agentId - An agent of the App's school.
  * @param options - `limit` and `offset`.
  * @throws {@link TrellisAppApiError} whose `body.error` is one of:
- * `unauthorized` (401, anonymous deployment or no session), `forbidden` (403,
- * not an operator, no product, agent not accessible), `not_found` (404),
- * `validation_error` (422).
+ * `unauthorized` (401, no session or a rejected one), `forbidden` (403,
+ * anonymous deployment, not an operator, no product, or agent not accessible),
+ * `not_found` (404), `service_error` (422).
  *
  * @example
  * ```ts

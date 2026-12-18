@@ -1,6 +1,6 @@
 import { request } from "./http.js"
 
-const SLATE_PATH = "slate"
+const SLATE_PATH = "apps-runtime/slate"
 
 /**
  * Result of a Slate query. Rows come back as arrays in `columns` order (denser
@@ -29,7 +29,8 @@ export interface SlateQueryResult<TRow = unknown[]> {
  * @throws {@link TrellisAppApiError} whose `body.error` is one of:
  * `slate_not_configured` (422, no agent or no Slate credential),
  * `slate_timeout` (504), `slate_sql_error` (400, bad SQL or unknown column),
- * `slate_connection_error` (502).
+ * `slate_connection_error` (502), `slate_unsupported_cluster` (422, the
+ * school's Slate is on a cluster the platform cannot query).
  *
  * @example
  * ```ts

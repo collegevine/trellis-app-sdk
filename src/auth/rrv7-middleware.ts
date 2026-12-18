@@ -139,7 +139,7 @@ import {
   AUTH_MODE_AUTHENTICATED,
   ENV_AUTHORIZE_URL,
   ENV_TRELLIS_APP_API_SECRET,
-  ENV_TRELLIS_APP_API_URL,
+  ENV_TRELLIS_API_URL,
   readAuthMode,
   readEnv
 } from "../env.js"
@@ -308,8 +308,8 @@ async function exchangeCode(params: {
   code: string
   codeVerifier: string
 }): Promise<SessionCookie | ExchangeFailure> {
-  const baseUrl = readEnv(ENV_TRELLIS_APP_API_URL).replace(/\/+$/, "")
-  const response = await loggedApiFetch(`${baseUrl}/oauth/token`, {
+  const baseUrl = readEnv(ENV_TRELLIS_API_URL).replace(/\/+$/, "")
+  const response = await loggedApiFetch(`${baseUrl}/apps-runtime/oauth/token`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${readEnv(ENV_TRELLIS_APP_API_SECRET)}`,

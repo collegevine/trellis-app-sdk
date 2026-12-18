@@ -1,6 +1,6 @@
 import { request } from "./http.js"
 
-const CONFIG_VALUES_PATH = "config-values"
+const CONFIG_VALUES_PATH = "apps-runtime/config-values"
 
 let configValues: Promise<Record<string, string>> | undefined
 
