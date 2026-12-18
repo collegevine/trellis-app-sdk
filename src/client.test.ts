@@ -123,6 +123,21 @@ describe("uploadFile", () => {
     expect(FakeXhr.last!.headers["Content-Type"]).toBe("application/octet-stream")
   })
 
+  it("includes the selected agent session only in the ticket request", async () => {
+    const agentSessionId = "351ff4dd-b467-4612-ba96-2b733efd2db1"
+    fetchMock.mockResolvedValue(ticketResponse())
+    const pdf = file()
+
+    const uploaded = uploadFile(pdf, { agentSessionId })
+    await vi.waitUntil(() => FakeXhr.last)
+    expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toEqual({
+      filename: pdf.name, contentType: pdf.type, size: pdf.size, agentSessionId
+    })
+    expect(FakeXhr.last!.headers).toEqual({ "Content-Type": pdf.type })
+    FakeXhr.last!.succeed()
+    expect(await uploaded).toEqual({ s3Key: S3_KEY })
+  })
+
   it("reports progress as bytes reach storage", async () => {
     fetchMock.mockResolvedValue(ticketResponse())
     const onProgress = vi.fn()

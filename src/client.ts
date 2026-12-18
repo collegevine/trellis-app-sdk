@@ -15,6 +15,8 @@ export interface UploadProgress {
 
 /** Options for {@link uploadFile}. */
 export interface UploadOptions {
+  /** Scope a chat attachment to this session for server-side `adoptAgentAttachment`. */
+  agentSessionId?: string
   /** Called as bytes reach S3. Fires on every network progress event. */
   onProgress?: (progress: UploadProgress) => void
   /** Aborts the upload. The returned promise rejects with the abort reason. */
@@ -41,7 +43,9 @@ export interface UploadedFile {
  * because the request has to fit in a Lambda invocation payload.
  *
  * @param file - The file to upload, typically from an `<input type="file">`.
- * @param options - Progress callback and abort signal.
+ * @param options - Progress callback, abort signal and optional agent session.
+ * Supplying `agentSessionId` requires a signed-in user and caps the file at
+ * 10 MiB or the app's upload limit, whichever is lower.
  * @returns The file's `s3Key`, to persist and later resolve with `fileUrl`.
  * @throws {@link UploadError} when the server refuses the file (`body.error` is
  * `file_too_large`, `unsupported_file_type`, or `invalid_file`), when S3
@@ -62,7 +66,8 @@ export async function uploadFile(
   const claim: UploadTicketRequest = {
     filename: file.name,
     contentType: file.type || "application/octet-stream",
-    size: file.size
+    size: file.size,
+    agentSessionId: options.agentSessionId
   }
 
   const response = await fetch(UPLOAD_TICKET_PATH, {

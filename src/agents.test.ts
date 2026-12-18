@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
+  adoptAgentAttachment,
   cancelAgentExecution,
   closeAgentConversation,
   createAgentSession,
@@ -41,6 +42,13 @@ const SESSION_PATH = `${SESSIONS_PATH}/${SESSION_ID}`
 const EXECUTION_PATH = `${SESSION_PATH}/executions/${EXECUTION_ID}`
 const INPUT_PATH = `${EXECUTION_PATH}/user-input-requests`
 const EXECUTION_INPUT = { text: "Compare these options.", idempotencyKey: "turn-1" }
+
+const STAGED_FILE = {
+  attachmentId: ATTACHMENT_ID,
+  filename: "Census 2027.csv",
+  contentType: "text/csv",
+  s3Key: `test/school/app/sessions/${SESSION_ID}/0df88c67-b7bf-46d4-849a-c66fa3ff530a/Census_2027.csv`
+}
 
 const fetchMock = vi.fn<typeof fetch>()
 
@@ -96,6 +104,15 @@ describe("agent sessions", () => {
 
     expectRequest(SESSIONS_PATH, "GET")
     expect(fetchMock.mock.calls[1]![0]).toBe(`${BASE_URL}/${SESSIONS_PATH}?limit=50&after=${SESSION_ID}`)
+  })
+
+  it("normalizes the configured agent and UUID cursor without changing the source filter", async () => {
+    vi.mocked(getAppConfig).mockResolvedValue({ CHAT_AGENT_ID: AGENT_ID.toUpperCase() })
+    fetchMock.mockResolvedValue(jsonResponse(200, { data: { sessions: [] } }))
+
+    await withSession(() => listAgentSessions({ after: SESSION_ID.replace("ff", "Ff"), source: "Client:Portal" }))
+
+    expectRequest(`${SESSIONS_PATH}?after=${SESSION_ID}&source=Client%3APortal`, "GET")
   })
 
   it("filters by creation source only when requested, including on later pages", async () => {
@@ -178,7 +195,7 @@ describe("agent executions", () => {
 
     await withSession(async () => {
       const receipt = await uploadAgentAttachment(SESSION_ID, {
-        attachmentId: ATTACHMENT_ID, bytes, filename: attachment.name, contentType: attachment.content_type
+        attachmentId: ATTACHMENT_ID.toUpperCase(), bytes, filename: attachment.name, contentType: attachment.content_type
       })
       expect(receipt).toEqual(attachment)
       await submitAgentExecution(SESSION_ID, { ...EXECUTION_INPUT, attachmentIds: [receipt.id] })
@@ -202,9 +219,49 @@ describe("agent executions", () => {
     })
   })
 
-  it("rejects duplicate references before submitting a turn", async () => {
+  it("adopts an authorized file by key and retries the same attachment without fetching bytes", async () => {
+    const attachment = { id: ATTACHMENT_ID, name: STAGED_FILE.filename, content_type: "text/csv", size_bytes: 1024 }
+    fetchMock.mockImplementation(async () => jsonResponse(200, { data: attachment }))
+    const record = { ...STAGED_FILE, attachmentId: ATTACHMENT_ID.toUpperCase(), privateNote: "internal" }
+    const adopt = () => adoptAgentAttachment(SESSION_ID.toUpperCase(), record)
+
+    expect(await withSession(adopt)).toEqual(attachment)
+    expect(await withSession(adopt)).toEqual(attachment)
+
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(fetchMock.mock.calls[0]).toEqual(fetchMock.mock.calls[1])
+    expectRequest(`${SESSION_PATH}/attachments/${ATTACHMENT_ID}/adopt`, "POST", {
+      s3_key: STAGED_FILE.s3Key, filename: STAGED_FILE.filename, content_type: STAGED_FILE.contentType
+    })
+  })
+
+  it("propagates an adoption refusal without trying to read the object", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(404, { error: "file_not_found" }))
+
+    await expect(withSession(() => adoptAgentAttachment(SESSION_ID, STAGED_FILE)))
+      .rejects.toMatchObject({ status: 404, body: { error: "file_not_found" } })
+    expect(fetchMock).toHaveBeenCalledOnce()
+  })
+
+  it("keeps attachment order and the exact idempotency key while normalizing UUIDs", async () => {
+    const attachmentIds = [ATTACHMENT_ID.toUpperCase(), INPUT_ID.replace("d1", "D1")] as const
+    const idempotencyKey = SESSION_ID.toUpperCase()
+    fetchMock.mockResolvedValue(jsonResponse(202, { data: { id: EXECUTION_ID } }))
+
+    await withSession(() => submitAgentExecution(SESSION_ID.toUpperCase(), {
+      text: EXECUTION_INPUT.text, attachmentIds, idempotencyKey
+    }))
+
+    expectRequest(`${SESSION_PATH}/executions`, "POST", {
+      input: { text: EXECUTION_INPUT.text, attachment_ids: [ATTACHMENT_ID, INPUT_ID] }
+    })
+    expect(new Headers(fetchMock.mock.calls[0]![1]?.headers).get("Idempotency-Key")).toBe(idempotencyKey)
+    expect(attachmentIds[0]).toBe(ATTACHMENT_ID.toUpperCase())
+  })
+
+  it.each([ATTACHMENT_ID, ATTACHMENT_ID.toUpperCase()])("rejects duplicate attachments regardless of case (%#)", async id => {
     await expect(withSession(() => submitAgentExecution(SESSION_ID, {
-      ...EXECUTION_INPUT, attachmentIds: [ATTACHMENT_ID, ATTACHMENT_ID]
+      ...EXECUTION_INPUT, attachmentIds: [ATTACHMENT_ID, id]
     }))).rejects.toMatchObject({ status: 400 })
     expect(fetchMock).not.toHaveBeenCalled()
   })
@@ -483,6 +540,16 @@ describe("agent input and lifecycle controls", () => {
     expectRequest(`${INPUT_PATH}/${INPUT_ID}/response`, "PUT", { response })
   })
 
+  it("normalizes path UUIDs without rewriting question keys or answer text", async () => {
+    const response = { outcome: "answered" as const, answers: { CampusID: "North" } }
+    fetchMock.mockResolvedValue(jsonResponse(202, { data: { ...question, status: "resolved", response } }))
+
+    await withSession(() => respondToAgentInputRequest(
+      SESSION_ID.toUpperCase(), EXECUTION_ID.toUpperCase(), INPUT_ID.toUpperCase(), response
+    ))
+    expectRequest(`${INPUT_PATH}/${INPUT_ID}/response`, "PUT", { response })
+  })
+
   it("surfaces a conflicting decision and loads the response saved on another device", async () => {
     const response = { outcome: "answered" as const, answers: { campus_code: "North" } }
     const recorded = { ...question, status: "resolved", response: { outcome: "dismissed" } }
@@ -579,7 +646,7 @@ describe("agent input and lifecycle controls", () => {
 
 describe("agent access", () => {
   it.each([
-    {}, { CHAT_AGENT_ID: "" }, { CHAT_AGENT_ID: AGENT_ID.toUpperCase() },
+    {}, { CHAT_AGENT_ID: "" }, { CHAT_AGENT_ID: AGENT_ID.toUpperCase() + " " },
     { CHAT_AGENT_ID: "00000000-0000-0000-0000-000000000000" },
     { CHAT_AGENT_ID: "private-value/../" + AGENT_ID }, { CHAT_AGENT_ID: AGENT_ID + "\n" },
     { CHAT_AGENT_ID: [AGENT_ID] }
@@ -606,6 +673,7 @@ describe("agent access", () => {
     const calls = [
       createAgentSession({ idempotencyKey: "open-1" }),
       listAgentSessions(),
+      adoptAgentAttachment(SESSION_ID, STAGED_FILE),
       submitAgentExecution(SESSION_ID, EXECUTION_INPUT),
       getAgentExecution(SESSION_ID, EXECUTION_ID),
       createAgentExecutionStreamGrant(SESSION_ID, EXECUTION_ID),
@@ -620,6 +688,26 @@ describe("agent access", () => {
     expect(getAppConfig).not.toHaveBeenCalled()
     expect(fetchMock).not.toHaveBeenCalled()
   })
+
+  it.each(["00000000-0000-0000-0000-000000000000", "not-a-uuid", ATTACHMENT_ID + "\n"])(
+    "rejects invalid execution, request and file UUIDs before fetching (%#)", async id => {
+      await withSession(async () => {
+        await expect(getAgentExecution(SESSION_ID, id)).rejects.toMatchObject({ status: 400 })
+        await expect(respondToAgentInputRequest(SESSION_ID, EXECUTION_ID, id, { outcome: "denied" }))
+          .rejects.toMatchObject({ status: 400 })
+        await expect(downloadAgentArtifact(SESSION_ID, id)).rejects.toMatchObject({ status: 400 })
+        await expect(adoptAgentAttachment(SESSION_ID, { ...STAGED_FILE, attachmentId: id }))
+          .rejects.toMatchObject({ status: 400 })
+        await expect(uploadAgentAttachment(SESSION_ID, {
+          attachmentId: id, filename: "note.txt", bytes: new Uint8Array([1]), contentType: "text/plain"
+        })).rejects.toMatchObject({ status: 400 })
+        await expect(submitAgentExecution(SESSION_ID, { ...EXECUTION_INPUT, attachmentIds: [id] }))
+          .rejects.toMatchObject({ status: 400 })
+      })
+      expect(getAppConfig).not.toHaveBeenCalled()
+      expect(fetchMock).not.toHaveBeenCalled()
+    }
+  )
 
   it("does not allow a path ID to resolve to another API route", async () => {
     await withSession(async () => {
@@ -657,6 +745,7 @@ describe("agent action origin checks", () => {
     const result = await withSession(() => {
       const actions = [
         createAgentSession({ idempotencyKey: "open-1" }),
+        adoptAgentAttachment(SESSION_ID, STAGED_FILE),
         uploadAgentAttachment(SESSION_ID, {
           attachmentId: ATTACHMENT_ID, filename: "note.txt", bytes: new Uint8Array([1]), contentType: "text/plain"
         }),
@@ -673,7 +762,7 @@ describe("agent action origin checks", () => {
     }, { method: "POST", site: "same-site" })
 
     expect(getAppConfig).not.toHaveBeenCalled()
-    expect(result).toHaveLength(8)
+    expect(result).toHaveLength(9)
     for (const outcome of result) {
       expect(outcome).toMatchObject({
         status: "rejected",

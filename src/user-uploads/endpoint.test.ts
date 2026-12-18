@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest"
+import { SESSION_COOKIE } from "../auth/cookies.js"
+import { signedCookieHeader } from "../cookies.js"
 import { withAuth } from "../auth/rrv7-middleware.js"
 import type { FetchHandler } from "../lambda.js"
 import { withUploadTickets } from "./endpoint.js"
@@ -33,11 +35,11 @@ afterEach(() => {
   delete process.env.TRELLIS_APP_AUTH_MODE
 })
 
-function postTicket(body: unknown): Promise<Response> {
+function postTicket(body: unknown, headers: Record<string, string> = {}): Promise<Response> {
   return app(
     new Request(`${ORIGIN}${UPLOAD_TICKET_PATH}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...headers },
       body: typeof body === "string" ? body : JSON.stringify(body)
     })
   )
@@ -144,9 +146,6 @@ describe("withUploadTickets", () => {
     expect(appHandler).toHaveBeenCalledOnce()
   })
 
-  // The endpoint carries no auth logic of its own; it is mounted inside the
-  // auth gate, which is what keeps an authenticated-mode app from handing out
-  // upload URLs to anonymous callers.
   it("is unreachable without a session in authenticated mode", async () => {
     process.env.TRELLIS_APP_AUTH_MODE = "authenticated"
     process.env.TRELLIS_APP_AUTHORIZE_URL = `https://collegevine.com/authorize?app_id=1`
@@ -160,5 +159,63 @@ describe("withUploadTickets", () => {
 
     expect(response.status).toBe(302)
     expect(response.headers.get("Location")).toContain("collegevine.com/authorize")
+  })
+})
+
+describe("agent attachment tickets", () => {
+  const sessionId = "351ff4dd-b467-4612-ba96-2b733efd2db1"
+  const ticket = {
+    filename: "Report (1).pdf", contentType: "application/pdf",
+    size: 10 * 1024 * 1024, agentSessionId: sessionId.toUpperCase()
+  }
+
+  function signedIn(expiresIn = 60) {
+    const cookie = signedCookieHeader({
+      name: SESSION_COOKIE,
+      value: { accessToken: "tau_test", expiresAt: Math.floor(Date.now() / 1000) + expiresIn },
+      maxAgeSeconds: 60
+    }).split(";")[0]!
+    return { cookie, origin: ORIGIN }
+  }
+
+  beforeEach(() => { process.env.TRELLIS_APP_AUTH_MODE = "authenticated" })
+
+  it("signs a fresh app and session scoped key even if the client supplied its own", async () => {
+    const claim = { ...ticket, s3Key: "other/session/report.pdf", filename: "../Report (1).pdf" }
+    const response = await postTicket(claim, signedIn())
+    expect(response.status).toBe(200)
+    const { s3Key, url } = await response.json() as { s3Key: string; url: string }
+    expect(s3Key).toMatch(new RegExp(`^${PREFIX}sessions/${sessionId}/[0-9a-f-]{36}/Report_1_.pdf$`))
+    expect(new URL(url).pathname).toBe(`/${s3Key}`)
+    expect(new URL(url).searchParams.get("X-Amz-SignedHeaders")).toBe("content-length;content-type;host")
+    expect(await (await postTicket(claim, signedIn())).json()).not.toMatchObject({ s3Key })
+  })
+
+  it("requires a live signed-in session even when the app allows anonymous uploads", async () => {
+    expect((await postTicket(ticket, { origin: ORIGIN })).status).toBe(401)
+    expect((await postTicket(ticket, signedIn(-1))).status).toBe(401)
+    process.env.TRELLIS_APP_AUTH_MODE = "anonymous"
+    expect((await postTicket(ticket, signedIn())).status).toBe(401)
+  })
+
+  it("rejects sibling requests even with a signed session", async () => {
+    const response = await postTicket(ticket, { ...signedIn(), origin: "https://sibling.apps.collegevine.ai" })
+    expect(response.status).toBe(403)
+    expect(await response.json()).toEqual({ error: "invalid_request_origin" })
+  })
+
+  it.each(["", null, [sessionId], "00000000-0000-0000-0000-000000000000", sessionId + "/../other"])(
+    "rejects a malformed session without issuing a generic ticket (%#)", async agentSessionId => {
+      const response = await postTicket({ ...ticket, agentSessionId }, signedIn())
+      expect(response.status).toBe(400)
+      expect(await response.json()).toEqual({ error: "invalid_request" })
+    }
+  )
+
+  it("applies both the 10 MiB agent cap and any lower app cap", async () => {
+    const tooLarge = await postTicket({ ...ticket, size: ticket.size + 1 }, signedIn())
+    expect(await tooLarge.json()).toEqual({ error: "file_too_large" })
+    process.env.TRELLIS_APP_UPLOADS_MAX_BYTES = "100"
+    expect(await (await postTicket(ticket, signedIn())).json()).toEqual({ error: "file_too_large" })
   })
 })

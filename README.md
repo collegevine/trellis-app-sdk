@@ -374,7 +374,8 @@ failure is why this path exists.
 
 In the browser, import `uploadFile` from `/client`. It asks the app's server
 for a presigned URL using a route the SDK handles, then uploads the file
-directly to S3.
+directly to S3. For a [chat attachment](#attach-a-file-to-an-agent-turn),
+pass `agentSessionId` when uploading. Regular uploads do not belong to a chat.
 
 ```tsx
 import { uploadFile } from "@collegevine/trellis-app-sdk/client"
@@ -482,9 +483,13 @@ is aborted.
 
 Apps that use the conversation SDK need an ordinary app setting called
 `CHAT_AGENT_ID`. A school administrator can use `list_app_agents` in Admin Chat
-to find an Orchestrator agent with a published default. Pass its lowercase
-UUID in `config_values.CHAT_AGENT_ID` to `deploy_app`. The numeric `agent_id`
-identifies the Rails owner of the app.
+to find an Orchestrator agent with a published default. Pass its UUID in
+`config_values.CHAT_AGENT_ID` to `deploy_app`. The numeric `agent_id` identifies
+the Rails owner of the app.
+
+The SDK accepts nonzero, hyphenated UUIDs in any letter case and sends them
+in lowercase. Attachment IDs that differ only in case count as duplicates.
+Idempotency keys, source filters and history cursors retain their exact case.
 
 The server SDK reads the setting with `getAppConfig()` and calls
 `/trellis/api/v1/orchestrator_agents/:orchestrator_agent_id/sessions` with
@@ -558,16 +563,63 @@ pass it as `after` with the same filter to read the next page. To open a saved c
 
 ### Attach a file to an agent turn
 
-From your authenticated app server route, call `uploadAgentAttachment` with
-the file bytes and a stable, caller-generated UUID. Submit the returned ID
-with the turn. For an upload retry, reuse the UUID, bytes and metadata.
-For a turn retry, keep the same idempotency key and attachment IDs in the
-same order.
+For a browser file, create or select a chat first. Call
+[`uploadFile`](#user-file-uploads) with its session UUID. The SDK signs a
+fresh storage key for this app and session. The browser sends the bytes
+directly to S3. Only the key and metadata go through the app server, so the
+file does not have to fit inside a Lambda request.
 
-Unsent files belong to the app that uploaded them in this session. After
-redeploying that app, reuse the existing attachment IDs. If the user switches
-to another app before sending the turn, that app must upload the files with
-new UUIDs.
+Use a supported content type for both the upload and adoption. If
+`File.type` is empty, `uploadFile` falls back to `application/octet-stream`,
+which the agent can reject. For a PDF, set the type explicitly.
+
+```ts
+import { uploadFile } from "@collegevine/trellis-app-sdk/client"
+
+const file = new File([selectedPdf], selectedPdf.name, { type: "application/pdf" })
+const { s3Key } = await uploadFile(file, { agentSessionId: sessionId })
+const staged = {
+  attachmentId: crypto.randomUUID(),
+  s3Key,
+  filename: file.name,
+  contentType: file.type
+}
+
+// Keep staged and retry just this request if the response is lost.
+const response = await fetch(`/chat/${sessionId}/attachments`, {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(staged)
+})
+if (!response.ok) throw new Error("Could not attach file")
+const attachment = await response.json()
+```
+
+In your authenticated `POST /chat/:sessionId/attachments` action, call
+`adoptAgentAttachment`. The platform checks the signed-in user's access to
+the selected session and requires a key scoped to this app and session. A
+regular upload or a file staged for another session cannot be adopted.
+If your app has additional file permissions, check them before adoption.
+For an existing private file, look it up using the current user and chat.
+Never use a browser-supplied key as proof of ownership. The staged
+object remains in app storage under the normal Apps retention policy after
+adoption and after the chat closes.
+
+```ts
+import { adoptAgentAttachment } from "@collegevine/trellis-app-sdk"
+
+export async function action({ request, params }: ActionFunctionArgs) {
+  const { attachmentId, s3Key, filename, contentType } = await request.json()
+  const attachment = await adoptAgentAttachment(params.sessionId!, {
+    attachmentId, s3Key, filename, contentType
+  })
+  return Response.json(attachment)
+}
+```
+
+For files generated on the server, `uploadAgentAttachment` accepts raw
+bytes. Both helpers return the same attachment reference. Pass its ID in
+`attachmentIds` when submitting the turn.
 
 ```ts
 import { submitAgentExecution, uploadAgentAttachment } from "@collegevine/trellis-app-sdk"
@@ -585,35 +637,14 @@ await submitAgentExecution(sessionId, {
 })
 ```
 
-A hosted Lambda app cannot accept a direct browser binary request of that
-size. The synchronous invocation envelope is 6 MiB. Base64 and event
-metadata leave less than 4.5 MiB for file bytes. [AWS Lambda quotas](https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html)
+For an attachment retry, reuse the UUID, metadata and staged key or bytes.
+For a turn retry, keep the same idempotency key and attachment IDs in the
+same order. Unsent files belong to the app that uploaded them in this
+session. Reuse the IDs after redeploying the same app. Switching to another
+app before sending requires fresh uploads and UUIDs.
 
-For larger supported files, stage the file from the browser with
-[`uploadFile`](#user-file-uploads). Send the staging key and metadata to an
-authenticated app route as JSON. In that route, verify that the key belongs
-to the signed-in operator and conversation using your app's private staging
-records. Resolve it with `fileUrl` and fetch the bytes on the server before
-registering the attachment. Reuse the staging record's attachment UUID on
-registration retries.
-
-```ts
-import { fileUrl, uploadAgentAttachment } from "@collegevine/trellis-app-sdk"
-
-// staged is your authorized staging record, scoped to this operator and chat.
-const object = await fetch(await fileUrl(staged.s3Key))
-if (!object.ok) throw new Error("Could not read the staged attachment.")
-
-const attachment = await uploadAgentAttachment(sessionId, {
-  attachmentId: staged.attachmentId,
-  filename: staged.filename,
-  contentType: staged.contentType,
-  bytes: new Uint8Array(await object.arrayBuffer())
-})
-// Pass attachment.id in the turn's attachmentIds.
-```
-
-A turn accepts up to five files totaling 10 MiB. The agent revision
+A turn accepts up to five nonempty files totaling 10 MiB. Browser uploads
+also respect the app's file size limit. The agent revision
 must allow `mcp__attachments__read_attachment` to read
 admitted files. Conversation history includes attachment names and media types.
 

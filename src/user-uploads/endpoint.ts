@@ -1,4 +1,8 @@
+import { MAX_INPUT_ATTACHMENT_BYTES } from "../agent-attachments.js"
+import { readSession } from "../auth/cookies.js"
 import { ENV_UPLOADS_MAX_BYTES, readEnv } from "../env.js"
+import { isSameOriginAction } from "../http.js"
+import { canonicalUuid } from "../uuid.js"
 import type { FetchHandler } from "../lambda.js"
 import { presignUpload } from "./server.js"
 import {
@@ -31,6 +35,11 @@ export function withUploadTickets(handler: FetchHandler): FetchHandler {
       return Response.json({ error: ticket }, { status: 400 })
     }
 
+    if (ticket.agentSessionId) {
+      if (!readSession(request)) return Response.json({ error: "unauthorized" }, { status: 401 })
+      if (!isSameOriginAction(request)) return Response.json({ error: "invalid_request_origin" }, { status: 403 })
+    }
+
     return Response.json(await presignUpload(ticket))
   }
 }
@@ -39,7 +48,7 @@ export function withUploadTickets(handler: FetchHandler): FetchHandler {
 function validate(body: unknown): UploadTicketRequest | UploadTicketErrorCode {
   if (typeof body !== "object" || body === null) return "invalid_request"
 
-  const { filename, contentType, size } = body as Record<string, unknown>
+  const { filename, contentType, size, agentSessionId } = body as Record<string, unknown>
 
   if (typeof filename !== "string" || filename.trim() === "") {
     return "invalid_file"
@@ -52,5 +61,9 @@ function validate(body: unknown): UploadTicketRequest | UploadTicketErrorCode {
   }
   if (size > Number(readEnv(ENV_UPLOADS_MAX_BYTES))) return "file_too_large"
 
-  return { filename, contentType, size }
+  if (agentSessionId === undefined) return { filename, contentType, size }
+  const sessionId = canonicalUuid(agentSessionId)
+  if (!sessionId) return "invalid_request"
+  if (size > MAX_INPUT_ATTACHMENT_BYTES) return "file_too_large"
+  return { filename, contentType, size, agentSessionId: sessionId }
 }
