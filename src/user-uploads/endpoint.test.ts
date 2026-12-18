@@ -195,7 +195,9 @@ describe("agent attachment tickets", () => {
     expect((await postTicket(ticket, { origin: ORIGIN })).status).toBe(401)
     expect((await postTicket(ticket, signedIn(-1))).status).toBe(401)
     process.env.TRELLIS_APP_AUTH_MODE = "anonymous"
-    expect((await postTicket(ticket, signedIn())).status).toBe(401)
+    const response = await postTicket(ticket, signedIn())
+    expect(response.status).toBe(403)
+    expect(await response.json()).toEqual({ error: "forbidden" })
   })
 
   it("rejects sibling requests even with a signed session", async () => {

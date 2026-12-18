@@ -7,7 +7,7 @@ import { runWithRequest } from "../dist/context.js"
 
 const API_URL =
   process.env.TRELLIS_E2E_API_URL ??
-  "http://localhost:3000/trellis/apps/api/v1/"
+  "http://localhost:3000/trellis/api/v1/"
 const BANNER_REQUESTS_URL =
   process.env.TRELLIS_E2E_BANNER_REQUESTS_URL ??
   "http://localhost:8089/requests"
@@ -21,7 +21,7 @@ const SCENARIOS = [
     constituentId: CONSTITUENT_ID
   },
   {
-    name: "without a constituent ID, with only the App's permissions",
+    name: "without a constituent ID, with the permissions of both the user and the App",
     constituentId: undefined
   }
 ]
@@ -39,7 +39,7 @@ for (const scenario of SCENARIOS) {
     const subjectId = process.env.TRELLIS_E2E_SUBJECT_ID?.trim()
     assert.ok(subjectId, "Set TRELLIS_E2E_SUBJECT_ID to the seeded Banner person ID")
 
-    process.env.TRELLIS_APP_API_URL = API_URL
+    process.env.TRELLIS_API_URL = API_URL
     process.env.TRELLIS_APP_AUTH_MODE = "authenticated"
     process.env.TRELLIS_APP_API_SECRET = deploymentSecret
     process.env.TRELLIS_APP_COOKIE_SIGNING_KEY ??= "ab".repeat(32)

@@ -44,8 +44,8 @@ const OPERATION = "Segments"
  * - 400 `bad_request`: `name` is empty, or `emails` is empty or holds more
  *   than 7500 entries.
  * - 401 `unauthorized`.
- * - 403 `forbidden` (not a signed-in operator, or no read access to email
- *   addresses) or `insufficient_platform_role`.
+ * - 403 `forbidden`: not a signed-in operator, below the `user` role, or no
+ *   read access to email addresses.
  * - 409 `conflict`: the school already has a segment with this name.
  * - 422 `unprocessable_entity`: some entries are not email addresses and
  *   nothing was saved. `body.details.invalid_emails` holds their `count` and

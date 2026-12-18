@@ -26,7 +26,6 @@ import { signedCookieHeader } from "./cookies.js"
 vi.mock("./config.js", () => ({ getAppConfig: vi.fn() }))
 
 const AGENT_ID = "ceaa61f2-db7c-494e-97f7-81faccc6d93d"
-const APP_API_URL = "https://api.example.com/trellis/apps/api/v1"
 const BASE_URL = "https://api.example.com/trellis/api/v1"
 const OPERATOR_TOKEN = "tau_operator"
 const SECRET = "tas_deployment"
@@ -54,7 +53,7 @@ const fetchMock = vi.fn<typeof fetch>()
 
 beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock)
-  vi.stubEnv("TRELLIS_APP_API_URL", APP_API_URL)
+  vi.stubEnv("TRELLIS_API_URL", BASE_URL)
   vi.stubEnv("TRELLIS_APP_API_SECRET", SECRET)
   vi.stubEnv("TRELLIS_APP_AUTH_MODE", "authenticated")
   fetchMock.mockReset()
@@ -83,7 +82,7 @@ describe("agent sessions", () => {
   })
 
   it("preserves the configured origin and mount prefix for the general API", async () => {
-    vi.stubEnv("TRELLIS_APP_API_URL", "https://other.example.com:8443/gateway/trellis/apps/api/v1/")
+    vi.stubEnv("TRELLIS_API_URL", "https://other.example.com:8443/gateway/trellis/api/v1/")
     fetchMock.mockResolvedValueOnce(jsonResponse(200, { data: { sessions: [] } }))
 
     await withSession(() => listAgentSessions())
@@ -684,7 +683,9 @@ describe("agent access", () => {
       closeAgentConversation(SESSION_ID),
       resetAgentConversationSandbox(SESSION_ID, { idempotencyKey: "reset-1" })
     ]
-    await Promise.all(calls.map(call => expect(call).rejects.toMatchObject({ status: 401 })))
+    await Promise.all(calls.map(call => expect(call).rejects.toMatchObject({
+      status: 403, body: { error: "forbidden" }
+    })))
     expect(getAppConfig).not.toHaveBeenCalled()
     expect(fetchMock).not.toHaveBeenCalled()
   })

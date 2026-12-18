@@ -578,7 +578,7 @@ async function sessionsPath(): Promise<string> {
       error: "agent_not_configured"
     })
   }
-  return `/trellis/api/v1/orchestrator_agents/${agentId}/sessions`
+  return `orchestrator_agents/${agentId}/sessions`
 }
 
 async function sessionPath(sessionId: string, suffix: string): Promise<string> {

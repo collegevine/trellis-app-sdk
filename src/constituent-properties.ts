@@ -1,6 +1,6 @@
 import { request } from "./http.js"
 
-const CONSTITUENT_PROPERTIES_PATH = "constituent-properties"
+const CONSTITUENT_PROPERTIES_PATH = "apps-runtime/constituent-properties"
 
 /**
  * A map of property key to the signed-in constituent's current value. Values are
@@ -22,8 +22,8 @@ export type ConstituentProperties = Record<string, unknown>
  * `constituent_properties[].key` values).
  *
  * @param keys - The property keys to read.
- * @throws {@link TrellisAppApiError} with `status` 422 and `body.error`
- * `not_a_constituent` when the signed-in subject is not a constituent.
+ * @throws {@link TrellisAppApiError} with `status` 403 and `body.error`
+ * `forbidden` unless a constituent is signed in.
  */
 export async function getConstituentProperties(
   keys: string[]

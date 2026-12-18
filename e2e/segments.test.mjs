@@ -9,8 +9,8 @@
 //   TRELLIS_E2E_DEPLOYMENT_SECRET  the `tas_` secret of that token's App.
 //
 // Optional environment (the tests that need one skip without it):
-//   TRELLIS_E2E_API_URL            falls back to TRELLIS_APP_API_URL, then to
-//                                  http://localhost:3000/trellis/apps/api/v1/
+//   TRELLIS_E2E_API_URL            falls back to TRELLIS_API_URL, then to
+//                                  http://localhost:3000/trellis/api/v1/
 //   TRELLIS_E2E_KNOWN_EMAILS       comma-separated addresses that constituents
 //                                  of the school hold.
 //   TRELLIS_E2E_KNOWN_EMAIL_COUNT  how many constituents hold them. Without it
@@ -58,8 +58,8 @@ import {
 
 const API_URL =
   process.env.TRELLIS_E2E_API_URL ??
-  process.env.TRELLIS_APP_API_URL ??
-  "http://localhost:3000/trellis/apps/api/v1/"
+  process.env.TRELLIS_API_URL ??
+  "http://localhost:3000/trellis/api/v1/"
 const MAX_EMAILS = Number(process.env.TRELLIS_E2E_MAX_EMAILS ?? 7500)
 const UNKNOWN_EMAIL = process.env.TRELLIS_E2E_UNKNOWN_EMAIL?.trim()
 
@@ -107,7 +107,7 @@ function assertLocal() {
 function asStaff(fn, overrides = {}) {
   assertLocal()
   const { token, secret } = { ...credentials(), ...withoutUndefined(overrides) }
-  process.env.TRELLIS_APP_API_URL = API_URL
+  process.env.TRELLIS_API_URL = API_URL
   process.env.TRELLIS_APP_AUTH_MODE = "authenticated"
   process.env.TRELLIS_APP_API_SECRET = secret
   // One SDK log line per API call: method, path, status and duration.
@@ -266,7 +266,7 @@ test("credentials Rails does not know are refused with 401", { timeout: 60_000 }
   )
 })
 
-test("a staff member without the user role is refused with 403 insufficient_platform_role", {
+test("a staff member without the user role is refused with 403 forbidden", {
   timeout: 60_000
 }, async (t) => {
   const token = process.env.TRELLIS_E2E_NO_ROLE_ACCESS_TOKEN
@@ -276,7 +276,7 @@ test("a staff member without the user role is refused with 403 insufficient_plat
   await refused(
     create(uniqueName("SDK e2e no role"), unheldAddresses(1), { token, secret }),
     403,
-    "insufficient_platform_role"
+    "forbidden"
   )
 })
 

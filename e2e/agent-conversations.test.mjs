@@ -39,7 +39,7 @@ function operatorFixture() {
     "The local fixture needs operator and deployment credentials"
   )
 
-  process.env.TRELLIS_APP_API_URL = new URL("/trellis/apps/api/v1/", origin).href
+  process.env.TRELLIS_API_URL = new URL("/trellis/api/v1/", origin).href
   process.env.TRELLIS_APP_AUTH_MODE = "authenticated"
   process.env.TRELLIS_APP_COOKIE_SIGNING_KEY = randomBytes(32).toString("hex")
   process.env.TRELLIS_APP_COOKIE_NAME_PREFIX = "agent-e2e"

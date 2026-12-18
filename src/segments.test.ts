@@ -1,5 +1,5 @@
 // Specification for `createSegmentFromEmails`, the SDK surface for
-// `POST /trellis/apps/api/v1/segments/from-emails` (segments_openapi.json,
+// `POST /trellis/api/v1/segments/from-emails` (segments_openapi.json,
 // operation `createSegmentFromEmails`).
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -13,7 +13,7 @@ import {
 import { runWithRequest } from "./context.js"
 import { signedCookieHeader } from "./cookies.js"
 
-const BASE_URL = "https://api.example.com/trellis/apps/api/v1/"
+const BASE_URL = "https://api.example.com/trellis/api/v1/"
 const SECRET = "tas_speak-friend-and-enter"
 const ACCESS_TOKEN = "tau_signed-in-operator"
 const MAX_EMAILS = 7500
@@ -22,7 +22,7 @@ const fetchMock = vi.fn()
 
 beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock)
-  process.env.TRELLIS_APP_API_URL = BASE_URL
+  process.env.TRELLIS_API_URL = BASE_URL
   process.env.TRELLIS_APP_API_SECRET = SECRET
   process.env.TRELLIS_APP_AUTH_MODE = "authenticated"
   fetchMock.mockReset()
@@ -30,7 +30,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
-  delete process.env.TRELLIS_APP_API_URL
+  delete process.env.TRELLIS_API_URL
   delete process.env.TRELLIS_APP_API_SECRET
   delete process.env.TRELLIS_APP_AUTH_MODE
 })
@@ -214,13 +214,13 @@ describe("session requirements", () => {
   const call = () =>
     createSegmentFromEmails({ name: "Deposit outreach", emails: ["frodo@shire.example"] })
 
-  it("rejects an anonymous deployment with 401 without sending its deployment secret", async () => {
+  it("rejects an anonymous deployment with 403 without sending its deployment secret", async () => {
     process.env.TRELLIS_APP_AUTH_MODE = "anonymous"
 
     const error = await captureError(() => withSession("school_user", call))
 
     expect(error).toBeInstanceOf(TrellisAppApiError)
-    expect(error).toMatchObject({ status: 401, body: { error: "unauthorized" } })
+    expect(error).toMatchObject({ status: 403, body: { error: "forbidden" } })
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
@@ -243,7 +243,7 @@ describe("API errors", () => {
     [400, "bad_request", "object at root is missing required properties: name"],
     [401, "unauthorized", "Invalid or expired API secret"],
     [403, "forbidden", "This needs a signed-in operator"],
-    [403, "insufficient_platform_role", "This needs the user role at this school"],
+    [403, "forbidden", "Requires the 'user' role or higher"],
     [403, "forbidden", "This needs read access to constituents’ email addresses"],
     [409, "conflict", "A segment with this name already exists"],
     [503, "service_unavailable", "Couldn’t check permissions just now. Try again."]
