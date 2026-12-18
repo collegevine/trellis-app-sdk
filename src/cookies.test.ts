@@ -53,6 +53,26 @@ describe("signed cookies", () => {
     )
   })
 
+  it("rechecks the signature when the same request changes cookie, name, prefix or key", () => {
+    const original = cookiePair("hold", cargo)
+    const request = requestWith(original)
+    expect(readSignedCookie(request, "hold")).toEqual(cargo)
+
+    request.headers.set("cookie", cookiePair("hold", { ...cargo, parsecs: 11 }))
+    expect(readSignedCookie(request, "hold")).toEqual({ ...cargo, parsecs: 11 })
+    request.headers.set("cookie", original)
+    expect(readSignedCookie(request, "hold")).toEqual(cargo)
+    request.headers.set("cookie", original.replace("-hold=", "-other="))
+    expect(readSignedCookie(request, "other")).toBeNull()
+    process.env.TRELLIS_APP_COOKIE_NAME_PREFIX = "new-prefix"
+    request.headers.set("cookie", original.replace(PREFIX, "new-prefix"))
+    expect(readSignedCookie(request, "hold")).toBeNull()
+    process.env.TRELLIS_APP_COOKIE_NAME_PREFIX = PREFIX
+    process.env.TRELLIS_APP_COOKIE_SIGNING_KEY = "cd".repeat(32)
+    request.headers.set("cookie", original)
+    expect(readSignedCookie(request, "hold")).toBeNull()
+  })
+
   it("rejects an edited payload carrying the original signature", () => {
     const [name, value] = cookiePair("hold", cargo).split(/=(.*)/s) as [string, string]
     const envelope = JSON.parse(Buffer.from(value, "base64url").toString("utf8"))

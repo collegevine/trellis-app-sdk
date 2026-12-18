@@ -1,0 +1,2 @@
+export const MAX_TURN_ATTACHMENTS = 5
+export const MAX_INPUT_ATTACHMENT_BYTES = 10 * 1024 * 1024
