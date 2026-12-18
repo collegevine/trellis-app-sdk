@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { adoptFile, fileUrl, presignUpload } from "./server.js"
 
-const API_URL = "https://api.example.com/trellis/apps/api/v1/"
+const API_URL = "https://api.example.com/trellis/api/v1/"
 const SECRET = "tas_use-the-force-luke"
 const BUCKET = "cv-apps-user-uploads"
 const PREFIX = "production/11111111-1111-1111-1111-111111111111/22222222-2222-2222-2222-222222222222/"
@@ -11,7 +11,7 @@ const fetchMock = vi.fn()
 beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock)
   fetchMock.mockReset()
-  process.env.TRELLIS_APP_API_URL = API_URL
+  process.env.TRELLIS_API_URL = API_URL
   process.env.TRELLIS_APP_API_SECRET = SECRET
   process.env.TRELLIS_APP_UPLOADS_BUCKET = BUCKET
   process.env.TRELLIS_APP_UPLOADS_PREFIX = PREFIX
@@ -25,7 +25,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
-  delete process.env.TRELLIS_APP_API_URL
+  delete process.env.TRELLIS_API_URL
   delete process.env.TRELLIS_APP_API_SECRET
   delete process.env.TRELLIS_APP_UPLOADS_BUCKET
   delete process.env.TRELLIS_APP_UPLOADS_PREFIX
@@ -109,7 +109,7 @@ describe("fileUrl", () => {
     expect(url).toBe("https://s3.example/x?sig=1")
     const [calledUrl, init] = fetchMock.mock.calls[0]!
     expect(calledUrl).toBe(
-      "https://api.example.com/trellis/apps/api/v1/uploads/read-url"
+      "https://api.example.com/trellis/api/v1/apps-runtime/uploads/read-url"
     )
     expect(init.method).toBe("POST")
     expect(init.headers.Authorization).toBe(`Bearer ${SECRET}`)
@@ -118,16 +118,16 @@ describe("fileUrl", () => {
 
   it("surfaces a refused key as TrellisAppApiError", async () => {
     fetchMock.mockResolvedValue(
-      new Response(JSON.stringify({ error: "forbidden_key" }), {
-        status: 403,
+      new Response(JSON.stringify({ error: "file_not_found" }), {
+        status: 404,
         headers: { "Content-Type": "application/json" }
       })
     )
 
     await expect(fileUrl("production/other-school/other-app/x")).rejects.toMatchObject({
       name: "TrellisAppApiError",
-      status: 403,
-      body: { error: "forbidden_key" }
+      status: 404,
+      body: { error: "file_not_found" }
     })
   })
 })
@@ -146,7 +146,7 @@ describe("adoptFile", () => {
     expect(uploadId).toBe("b9f1-upload")
     const [calledUrl, init] = fetchMock.mock.calls[0]!
     expect(calledUrl).toBe(
-      "https://api.example.com/trellis/apps/api/v1/uploads/adopt"
+      "https://api.example.com/trellis/api/v1/apps-runtime/uploads/adopt"
     )
     expect(init.method).toBe("POST")
     expect(init.headers.Authorization).toBe(`Bearer ${SECRET}`)

@@ -39,7 +39,7 @@ export { sdk }
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const MONZA = "aa88d148-99b2-4c02-88a6-23034323a19f"
-const API_PATH = "/trellis/apps/api/v1/"
+const API_PATH = "/trellis/api/v1/"
 
 let cachedFixture
 
@@ -149,7 +149,7 @@ export function asAnonymousDeployment(fn) {
 }
 
 function configureSdk(authMode) {
-  process.env.TRELLIS_APP_API_URL = `${String(fixture().rails_url).replace(/\/+$/, "")}${API_PATH}`
+  process.env.TRELLIS_API_URL = `${String(fixture().rails_url).replace(/\/+$/, "")}${API_PATH}`
   process.env.TRELLIS_APP_AUTH_MODE = authMode
   process.env.TRELLIS_APP_COOKIE_SIGNING_KEY ??= "ab".repeat(32)
   process.env.TRELLIS_APP_COOKIE_NAME_PREFIX ??= "e2e"

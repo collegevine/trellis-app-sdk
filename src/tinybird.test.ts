@@ -4,7 +4,7 @@ import {
   TrellisAppApiError
 } from "../src/index.js"
 
-const BASE_URL = "https://api.example.com/trellis/apps/api/v1/"
+const BASE_URL = "https://api.example.com/trellis/api/v1/"
 const SECRET = "tas_speak-friend-and-enter"
 const PIPE = "agents__count"
 
@@ -12,14 +12,14 @@ const fetchMock = vi.fn()
 
 beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock)
-  process.env.TRELLIS_APP_API_URL = BASE_URL
+  process.env.TRELLIS_API_URL = BASE_URL
   process.env.TRELLIS_APP_API_SECRET = SECRET
   fetchMock.mockReset()
 })
 
 afterEach(() => {
   vi.unstubAllGlobals()
-  delete process.env.TRELLIS_APP_API_URL
+  delete process.env.TRELLIS_API_URL
   delete process.env.TRELLIS_APP_API_SECRET
 })
 
@@ -41,7 +41,7 @@ describe("queryTinybirdPipe", () => {
     expect(fetchMock).toHaveBeenCalledOnce()
     const [calledUrl, init] = fetchMock.mock.calls[0]!
     expect(calledUrl).toBe(
-      "https://api.example.com/trellis/apps/api/v1/tinybird/agents__count?realm=middle-earth"
+      "https://api.example.com/trellis/api/v1/apps-runtime/tinybird/agents__count?realm=middle-earth"
     )
     expect(init.method).toBe("GET")
     expect(init.headers.Authorization).toBe(`Bearer ${SECRET}`)
@@ -50,7 +50,7 @@ describe("queryTinybirdPipe", () => {
 
   it("throws TrellisAppApiError with status and parsed body on non-2xx", async () => {
     fetchMock.mockResolvedValue(
-      jsonResponse(404, { error: "not_found", message: "Unknown pipe" })
+      jsonResponse(400, { error: "bad_request", message: "value at `/pipe` is not one of the allowed pipes" })
     )
 
     const error = await captureError(() => queryTinybirdPipe("not_a_pipe"))
@@ -58,8 +58,8 @@ describe("queryTinybirdPipe", () => {
     expect(error).toBeInstanceOf(TrellisAppApiError)
     expect(error).toMatchObject({
       name: "TrellisAppApiError",
-      status: 404,
-      body: { error: "not_found", message: "Unknown pipe" }
+      status: 400,
+      body: { error: "bad_request", message: "value at `/pipe` is not one of the allowed pipes" }
     })
   })
 
@@ -89,10 +89,10 @@ describe("queryTinybirdPipe", () => {
     expect((error as TrellisAppApiError).body).toBe("upstream barfed")
   })
 
-  it("throws if TRELLIS_APP_API_URL is missing", async () => {
-    delete process.env.TRELLIS_APP_API_URL
+  it("throws if TRELLIS_API_URL is missing", async () => {
+    delete process.env.TRELLIS_API_URL
     await expect(queryTinybirdPipe(PIPE)).rejects.toThrow(
-      /TRELLIS_APP_API_URL/
+      /TRELLIS_API_URL/
     )
     expect(fetchMock).not.toHaveBeenCalled()
   })
@@ -106,15 +106,15 @@ describe("queryTinybirdPipe", () => {
   })
 
   it("normalizes a base URL with no trailing slash", async () => {
-    process.env.TRELLIS_APP_API_URL =
-      "https://api.example.com/trellis/apps/api/v1"
+    process.env.TRELLIS_API_URL =
+      "https://api.example.com/trellis/api/v1"
     fetchMock.mockResolvedValue(jsonResponse(200, { data: emptyBody() }))
 
     await queryTinybirdPipe(PIPE)
 
     const [calledUrl] = fetchMock.mock.calls[0]!
     expect(calledUrl).toBe(
-      "https://api.example.com/trellis/apps/api/v1/tinybird/agents__count"
+      "https://api.example.com/trellis/api/v1/apps-runtime/tinybird/agents__count"
     )
   })
 
@@ -164,11 +164,11 @@ describe("queryTinybirdPipe", () => {
       Promise.resolve(jsonResponse(200, { data: emptyBody() }))
     )
 
-    process.env.TRELLIS_APP_API_URL = "https://first.example.com/v1/"
+    process.env.TRELLIS_API_URL = "https://first.example.com/v1/"
     process.env.TRELLIS_APP_API_SECRET = "tas_first"
     await queryTinybirdPipe(PIPE)
 
-    process.env.TRELLIS_APP_API_URL = "https://second.example.com/v1/"
+    process.env.TRELLIS_API_URL = "https://second.example.com/v1/"
     process.env.TRELLIS_APP_API_SECRET = "tas_second"
     await queryTinybirdPipe(PIPE)
 

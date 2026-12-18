@@ -1,6 +1,6 @@
 import { MAX_INPUT_ATTACHMENT_BYTES } from "../agent-attachments.js"
 import { readSession } from "../auth/cookies.js"
-import { ENV_UPLOADS_MAX_BYTES, readEnv } from "../env.js"
+import { AUTH_MODE_AUTHENTICATED, ENV_UPLOADS_MAX_BYTES, readAuthMode, readEnv } from "../env.js"
 import { isSameOriginAction } from "../http.js"
 import { canonicalUuid } from "../uuid.js"
 import type { FetchHandler } from "../lambda.js"
@@ -36,6 +36,9 @@ export function withUploadTickets(handler: FetchHandler): FetchHandler {
     }
 
     if (ticket.agentSessionId) {
+      if (readAuthMode() !== AUTH_MODE_AUTHENTICATED) {
+        return Response.json({ error: "forbidden" }, { status: 403 })
+      }
       if (!readSession(request)) return Response.json({ error: "unauthorized" }, { status: 401 })
       if (!isSameOriginAction(request)) return Response.json({ error: "invalid_request_origin" }, { status: 403 })
     }

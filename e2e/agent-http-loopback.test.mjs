@@ -14,8 +14,8 @@ test("agent HTTP transport bounds artifact downloads and checks action origins",
   const compressed = gzipSync(bytes)
   const oversized = gzipSync(Buffer.alloc(10 * 1024 * 1024 + 1, 0x78))
   const agentId = "ceaa61f2-db7c-494e-97f7-81faccc6d93d"
-  const api = "/trellis/apps/api/v1"
-  const sessionsPath = `/trellis/api/v1/orchestrator_agents/${agentId}/sessions`
+  const api = "/trellis/api/v1"
+  const sessionsPath = `${api}/orchestrator_agents/${agentId}/sessions`
   const sessionId = "6f230a1c-e5c2-4b78-9f1b-e885531c2c52"
   const redirectId = "35b7cf1c-f44a-47fc-9bbc-fd5df7df8bb9"
   const fixedArtifactId = "49e336cf-8fa0-4ee4-ae42-a6c90bd4041c"
@@ -42,7 +42,7 @@ test("agent HTTP transport bounds artifact downloads and checks action origins",
   await once(redirectTarget, "listening")
   t.after(() => closeServer(redirectTarget))
   const server = createServer((request, response) => {
-    if (request.url === api + "/config-values") {
+    if (request.url === api + "/apps-runtime/config-values") {
       assert.equal(request.method, "GET")
       assert.equal(request.headers.authorization, "Bearer tas_synthetic")
       assert.equal(request.headers["x-deployment-secret"], undefined)
@@ -135,7 +135,7 @@ test("agent HTTP transport bounds artifact downloads and checks action origins",
   process.env.TRELLIS_APP_COOKIE_SIGNING_KEY = "ab".repeat(32)
   process.env.TRELLIS_APP_COOKIE_NAME_PREFIX = "sdk-loopback"
   process.env.TRELLIS_APP_API_SECRET = "tas_synthetic"
-  process.env.TRELLIS_APP_API_URL = "http://127.0.0.1:" + server.address().port + api + "/"
+  process.env.TRELLIS_API_URL = "http://127.0.0.1:" + server.address().port + api + "/"
   function session(accessToken, expiresIn = 60) {
     return signedCookieHeader({
       name: SESSION_COOKIE,

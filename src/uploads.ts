@@ -1,6 +1,6 @@
 import { requestRaw } from "./http.js"
 
-const UPLOADS_PATH = "uploads"
+const UPLOADS_PATH = "apps-runtime/uploads"
 
 /** Result of {@link uploadFile}: an opaque id to reference the uploaded file. */
 export interface UploadResult {
@@ -28,10 +28,11 @@ export interface UploadResult {
  * @param contentType - The file's content type (one of the accepted types).
  * @param filename - The file name; required.
  * @throws {@link TrellisAppApiError} whose `body.error` is one of:
- * `unsupported_file_type` (400), `file_too_large` (400, per-file or combined),
- * `invalid_file` (400, empty body or missing filename), `invalid_upload_ids`
- * (400). Referencing an unknown id at inference time throws `upload_not_found`
- * (400).
+ * `unsupported_file_type` (400), `file_too_large` (400, over 20MB),
+ * `invalid_file` (400, empty body), `bad_request` (400, missing filename). At
+ * inference time, an unknown id throws `upload_not_found` (400), a malformed
+ * `uploadIds` throws `bad_request` (400), and files over 24MB combined throw
+ * `file_too_large` (400).
  *
  * @example
  * ```ts

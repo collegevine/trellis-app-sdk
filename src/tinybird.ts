@@ -1,6 +1,6 @@
 import { request } from "./http.js"
 
-const TINYBIRD_PATH = "tinybird"
+const TINYBIRD_PATH = "apps-runtime/tinybird"
 
 /** A single Tinybird query parameter value. */
 export type TinybirdParamValue = string | number | boolean

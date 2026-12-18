@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { querySlate, TrellisAppApiError } from "../src/index.js"
 
-const BASE_URL = "https://api.example.com/trellis/apps/api/v1/"
+const BASE_URL = "https://api.example.com/trellis/api/v1/"
 const SECRET = "tas_speak-friend-and-enter"
 const QUERY = "SELECT first_name, last_name FROM hobbits"
 
@@ -9,14 +9,14 @@ const fetchMock = vi.fn()
 
 beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock)
-  process.env.TRELLIS_APP_API_URL = BASE_URL
+  process.env.TRELLIS_API_URL = BASE_URL
   process.env.TRELLIS_APP_API_SECRET = SECRET
   fetchMock.mockReset()
 })
 
 afterEach(() => {
   vi.unstubAllGlobals()
-  delete process.env.TRELLIS_APP_API_URL
+  delete process.env.TRELLIS_API_URL
   delete process.env.TRELLIS_APP_API_SECRET
 })
 
@@ -37,7 +37,7 @@ describe("querySlate", () => {
     expect(fetchMock).toHaveBeenCalledOnce()
     const [calledUrl, init] = fetchMock.mock.calls[0]!
     expect(calledUrl).toBe(
-      "https://api.example.com/trellis/apps/api/v1/slate"
+      "https://api.example.com/trellis/api/v1/apps-runtime/slate"
     )
     expect(init.method).toBe("POST")
     expect(init.headers.Authorization).toBe(`Bearer ${SECRET}`)
@@ -99,9 +99,9 @@ describe("querySlate", () => {
     expect((error as TrellisAppApiError).body).toBe("upstream barfed")
   })
 
-  it("throws if TRELLIS_APP_API_URL is missing", async () => {
-    delete process.env.TRELLIS_APP_API_URL
-    await expect(querySlate(QUERY)).rejects.toThrow(/TRELLIS_APP_API_URL/)
+  it("throws if TRELLIS_API_URL is missing", async () => {
+    delete process.env.TRELLIS_API_URL
+    await expect(querySlate(QUERY)).rejects.toThrow(/TRELLIS_API_URL/)
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
@@ -112,8 +112,8 @@ describe("querySlate", () => {
   })
 
   it("normalizes a base URL with no trailing slash", async () => {
-    process.env.TRELLIS_APP_API_URL =
-      "https://api.example.com/trellis/apps/api/v1"
+    process.env.TRELLIS_API_URL =
+      "https://api.example.com/trellis/api/v1"
     fetchMock.mockResolvedValue(
       jsonResponse(200, { data: { columns: [], rows: [] } })
     )
@@ -122,7 +122,7 @@ describe("querySlate", () => {
 
     const [calledUrl] = fetchMock.mock.calls[0]!
     expect(calledUrl).toBe(
-      "https://api.example.com/trellis/apps/api/v1/slate"
+      "https://api.example.com/trellis/api/v1/apps-runtime/slate"
     )
   })
 
@@ -131,11 +131,11 @@ describe("querySlate", () => {
       Promise.resolve(jsonResponse(200, { data: { columns: [], rows: [] } }))
     )
 
-    process.env.TRELLIS_APP_API_URL = "https://first.example.com/v1/"
+    process.env.TRELLIS_API_URL = "https://first.example.com/v1/"
     process.env.TRELLIS_APP_API_SECRET = "tas_first"
     await querySlate(QUERY)
 
-    process.env.TRELLIS_APP_API_URL = "https://second.example.com/v1/"
+    process.env.TRELLIS_API_URL = "https://second.example.com/v1/"
     process.env.TRELLIS_APP_API_SECRET = "tas_second"
     await querySlate(QUERY)
 

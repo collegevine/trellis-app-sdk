@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-const BASE_URL = "https://api.example.com/trellis/apps/api/v1/"
+const BASE_URL = "https://api.example.com/trellis/api/v1/"
 const SECRET = "tas_i-solemnly-swear"
 const CONFIG_VALUES = { HOUSE: "Ravenclaw", PASSWORD: "Wit beyond measure" }
 
@@ -10,7 +10,7 @@ beforeEach(() => {
   // A fresh module each test resets the process-wide cache.
   vi.resetModules()
   vi.stubGlobal("fetch", fetchMock)
-  vi.stubEnv("TRELLIS_APP_API_URL", BASE_URL)
+  vi.stubEnv("TRELLIS_API_URL", BASE_URL)
   vi.stubEnv("TRELLIS_APP_API_SECRET", SECRET)
   fetchMock.mockReset()
 })
@@ -35,7 +35,7 @@ describe("getAppConfig", () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(1)
     const [url, init] = fetchMock.mock.calls[0]!
-    expect(url).toBe(`${BASE_URL}config-values`)
+    expect(url).toBe(`${BASE_URL}apps-runtime/config-values`)
     expect(init.method).toBe("GET")
     expect(init.headers.Authorization).toBe(`Bearer ${SECRET}`)
   })
