@@ -13,10 +13,10 @@ import { MAX_INPUT_ATTACHMENT_BYTES, MAX_TURN_ATTACHMENTS } from "./agent-attach
 import { getTrellisUser } from "./auth/server.js"
 import { getAppConfig } from "./config.js"
 import type { JsonValue } from "./ontology.js"
+import { canonicalUuid } from "./uuid.js"
 
 const OPERATION = "Agent conversations"
 const MAX_ARTIFACT_BYTES = 10 * 1024 * 1024
-const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 const ARTIFACT_ATTACHMENT = /^attachment; filename\*?=[ -~]+$/
 
 function requireAgentAction(): void {
@@ -50,7 +50,7 @@ export interface SubmitAgentExecutionInput {
   text: string
   /** 1–128 visible ASCII characters. Reuse the key only for the same turn. */
   idempotencyKey: string
-  /** Up to five IDs from uploadAgentAttachment, in the same session. */
+  /** Up to five IDs returned by uploadAgentAttachment or adoptAgentAttachment in this session. */
   attachmentIds?: readonly string[]
 }
 
@@ -61,11 +61,19 @@ export interface AgentAttachmentReference {
   size_bytes: number
 }
 
-export interface UploadAgentAttachmentInput {
+interface AgentAttachmentMetadata {
   /** A caller-generated UUID. Reuse it when retrying the same file and metadata. */
   attachmentId: string
   filename: string
   contentType: string
+}
+
+export interface AdoptAgentAttachmentInput extends AgentAttachmentMetadata {
+  /** An app-owned upload that the signed-in user can use in this session. */
+  s3Key: string
+}
+
+export interface UploadAgentAttachmentInput extends AgentAttachmentMetadata {
   /** Raw attachment bytes, capped at 10 MiB. */
   bytes: Uint8Array
 }
@@ -226,6 +234,7 @@ export interface AgentConversationHistory extends AgentSession {
 
 /**
  * Create a session for the agent selected by CHAT_AGENT_ID. Server-only.
+ * The SDK accepts upper-, lower- and mixed-case UUIDs and sends them in lowercase.
  * Retry with the same key to recover the session ID after a lost response.
  * Creation keys span apps for this person and agent. Generate a fresh
  * crypto.randomUUID() per chat and persist it before the first request.
@@ -240,11 +249,11 @@ export async function createAgentSession({ idempotencyKey }: { idempotencyKey: s
 export async function listAgentSessions({ limit, after, source }: ListAgentSessionsOptions = {}): Promise<AgentSessionPage> {
   requireAuthenticatedMode(OPERATION)
   validateLimit(limit)
-  if (after !== undefined) validateSessionId(after)
+  const cursor = after === undefined ? undefined : requireUuid(after, "session")
   if (source !== undefined && (typeof source !== "string" || !source || source.length > 256 || /[^!-~]|,/.test(source))) {
     throw new TrellisAppApiError("Invalid agent session source", 400, { error: "invalid_request" })
   }
-  return request<AgentSessionPage>(`${await sessionsPath()}${queryString({ limit, after, source })}`)
+  return request<AgentSessionPage>(`${await sessionsPath()}${queryString({ limit, after: cursor, source })}`)
 }
 
 /**
@@ -268,16 +277,14 @@ export async function submitAgentExecution(
 ): Promise<AgentExecutionReceipt> {
   requireAgentAction()
   validateIdempotencyKey(idempotencyKey)
-  if (attachmentIds) {
-    if (attachmentIds.length > MAX_TURN_ATTACHMENTS || new Set(attachmentIds).size !== attachmentIds.length) {
-      throw new TrellisAppApiError("A turn requires at most five unique attachment IDs", 400, { error: "invalid_request" })
-    }
-    attachmentIds.forEach(validateAttachmentId)
+  if (attachmentIds !== undefined && (!Array.isArray(attachmentIds) || attachmentIds.length > MAX_TURN_ATTACHMENTS)) {
+    throw new TrellisAppApiError("A turn accepts at most five attachment IDs", 400, { error: "invalid_request" })
   }
-  const input = {
-    text,
-    ...(attachmentIds?.length && { attachment_ids: attachmentIds })
+  const ids = attachmentIds && Array.from(attachmentIds, id => requireUuid(id, "attachment"))
+  if (ids && new Set(ids).size !== ids.length) {
+    throw new TrellisAppApiError("A turn requires unique attachment IDs", 400, { error: "invalid_request" })
   }
+  const input = { text, ...(ids?.length && { attachment_ids: ids }) }
   return request<AgentExecutionReceipt>(await sessionPath(sessionId, "/executions"), {
     method: "POST", body: { input }, idempotencyKey
   })
@@ -292,23 +299,31 @@ export async function uploadAgentAttachment(
   { attachmentId, filename, contentType, bytes }: UploadAgentAttachmentInput
 ): Promise<AgentAttachmentReference> {
   requireAgentAction()
-  validateAttachmentId(attachmentId)
+  const id = requireUuid(attachmentId, "attachment")
   if (bytes.byteLength === 0 || bytes.byteLength > MAX_INPUT_ATTACHMENT_BYTES) {
     throw new TrellisAppApiError("An agent attachment must contain between 1 byte and 10 MiB", 400, { error: "invalid_request" })
   }
   const query = queryString({ filename, content_type: contentType })
-  const path = await sessionPath(sessionId, `/attachments/${attachmentId}${query}`)
+  const path = await sessionPath(sessionId, `/attachments/${id}${query}`)
   return requestRaw<AgentAttachmentReference>(path, bytes, "application/octet-stream", "PUT")
 }
 
-function isNonzeroUuid(id: unknown): id is string {
-  return typeof id === "string" && UUID.test(id) && id !== "00000000-0000-0000-0000-000000000000"
-}
-
-function validateAttachmentId(id: string): void {
-  if (!isNonzeroUuid(id)) {
-    throw new TrellisAppApiError("An agent attachment ID must be a nonzero UUID", 400, { error: "invalid_request" })
-  }
+/**
+ * Attach a staged file without transferring its bytes through the app server.
+ * Server-only. Stage with the browser's `uploadFile(file, { agentSessionId })`.
+ * The API checks the signed-in user's session and requires an upload scoped
+ * to this app and session. Apply any additional file permissions in your app.
+ * Reuse the same attachment UUID and file on retries.
+ */
+export async function adoptAgentAttachment(
+  sessionId: string,
+  { attachmentId, s3Key, filename, contentType }: AdoptAgentAttachmentInput
+): Promise<AgentAttachmentReference> {
+  requireAgentAction()
+  const id = requireUuid(attachmentId, "attachment")
+  return request<AgentAttachmentReference>(await sessionPath(sessionId, `/attachments/${id}/adopt`), {
+    method: "POST", body: { s3_key: s3Key, filename, content_type: contentType }
+  })
 }
 
 /**
@@ -387,7 +402,7 @@ export async function downloadAgentArtifact(
   { signal }: { signal?: AbortSignal } = {}
 ): Promise<Response> {
   requireAuthenticatedMode(OPERATION)
-  const path = await sessionPath(sessionId, `/artifacts/${pathId(artifactId)}`)
+  const path = await sessionPath(sessionId, `/artifacts/${requireUuid(artifactId, "artifact")}`)
   const response = await requestAttachment(path, signal)
   const disposition = response.headers.get("Content-Disposition")
   const length = response.headers.get("Content-Length")
@@ -486,7 +501,7 @@ export async function respondToAgentInputRequest(
 ): Promise<AgentInputRequest> {
   requireAgentAction()
   return request<AgentInputRequest>(
-    await executionPath(sessionId, executionId, `/user-input-requests/${pathId(requestId)}/response`),
+    await executionPath(sessionId, executionId, `/user-input-requests/${requireUuid(requestId, "input request")}/response`),
     { method: "PUT", body: { response } }
   )
 }
@@ -541,10 +556,12 @@ function validateLimit(limit: number | undefined): void {
   }
 }
 
-function validateSessionId(id: string): void {
-  if (!isNonzeroUuid(id)) {
-    throw new TrellisAppApiError("An agent session ID must be a nonzero UUID", 400, { error: "invalid_request" })
+function requireUuid(id: string, kind: string): string {
+  const uuid = canonicalUuid(id)
+  if (!uuid) {
+    throw new TrellisAppApiError(`An agent ${kind} ID must be a nonzero UUID`, 400, { error: "invalid_request" })
   }
+  return uuid
 }
 
 async function sessionsPath(): Promise<string> {
@@ -555,8 +572,8 @@ async function sessionsPath(): Promise<string> {
   const config = await getAppConfig().catch(() => {
     throw new TrellisAppApiError("Unable to load app settings", 502, { error: "app_config_unavailable" })
   })
-  const agentId = config?.CHAT_AGENT_ID
-  if (!isNonzeroUuid(agentId)) {
+  const agentId = canonicalUuid(config?.CHAT_AGENT_ID)
+  if (!agentId) {
     throw new TrellisAppApiError("Set CHAT_AGENT_ID to a valid Orchestrator agent UUID", 422, {
       error: "agent_not_configured"
     })
@@ -565,18 +582,10 @@ async function sessionsPath(): Promise<string> {
 }
 
 async function sessionPath(sessionId: string, suffix: string): Promise<string> {
-  validateSessionId(sessionId)
-  return `${await sessionsPath()}/${sessionId}${suffix}`
+  const id = requireUuid(sessionId, "session")
+  return `${await sessionsPath()}/${id}${suffix}`
 }
 
 function executionPath(sessionId: string, executionId: string, suffix = ""): Promise<string> {
-  return sessionPath(sessionId, `/executions/${pathId(executionId)}${suffix}`)
-}
-
-function pathId(id: string): string {
-  // URL parsing normalizes dot segments even after encodeURIComponent.
-  if (id === "" || id === "." || id === "..") {
-    throw new TrellisAppApiError("Invalid agent conversation path ID", 400, { error: "invalid_request" })
-  }
-  return encodeURIComponent(id)
+  return sessionPath(sessionId, `/executions/${requireUuid(executionId, "execution")}${suffix}`)
 }

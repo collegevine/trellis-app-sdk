@@ -134,15 +134,16 @@ export function requireAuthenticatedMode(operation: string): void {
 
 // Session cookies also reach sibling app origins. Require proof of the
 // exact app origin when a browser action uses one to authorize an agent write.
-export function requireSameOriginRequest(): void {
-  const { url, headers, method } = currentRequest()
+export function isSameOriginAction({ url, headers, method }: Request): boolean {
   const site = headers.get("Sec-Fetch-Site")
   const origin = headers.get("Origin")
-  if (
-    !["POST", "PUT", "PATCH", "DELETE"].includes(method) ||
-    (site !== null && site !== "same-origin") ||
-    (origin === null ? site !== "same-origin" : origin !== new URL(url).origin)
-  ) {
+  return ["POST", "PUT", "PATCH", "DELETE"].includes(method) &&
+    (site === null || site === "same-origin") &&
+    (origin === null ? site === "same-origin" : origin === new URL(url).origin)
+}
+
+export function requireSameOriginRequest(): void {
+  if (!isSameOriginAction(currentRequest())) {
     throw new TrellisAppApiError("Agent actions require a same-origin request", 403, {
       error: "invalid_request_origin"
     })

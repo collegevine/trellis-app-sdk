@@ -58,6 +58,7 @@ export { getConstituentProperties } from "./constituent-properties.js"
 export type { ConstituentProperties } from "./constituent-properties.js"
 
 export {
+  adoptAgentAttachment,
   cancelAgentExecution,
   closeAgentConversation,
   createAgentExecutionStreamGrant,
@@ -74,6 +75,7 @@ export {
   uploadAgentAttachment
 } from "./agents.js"
 export type {
+  AdoptAgentAttachmentInput,
   AgentArtifactReference,
   AgentAttachmentReference,
   AgentConversationEntry,

@@ -4,7 +4,7 @@ import { createServer } from "node:http"
 import { test } from "node:test"
 import { gzipSync } from "node:zlib"
 
-import { createAgentSession, downloadAgentArtifact, listAgentSessions, submitAgentExecution, uploadAgentAttachment } from "../dist/agents.js"
+import { adoptAgentAttachment, createAgentSession, downloadAgentArtifact, listAgentSessions, submitAgentExecution, uploadAgentAttachment } from "../dist/agents.js"
 import { SESSION_COOKIE } from "../dist/auth/cookies.js"
 import { runWithRequest } from "../dist/context.js"
 import { signedCookieHeader } from "../dist/cookies.js"
@@ -18,6 +18,15 @@ test("agent HTTP transport bounds artifact downloads and checks action origins",
   const sessionsPath = `/trellis/api/v1/orchestrator_agents/${agentId}/sessions`
   const sessionId = "6f230a1c-e5c2-4b78-9f1b-e885531c2c52"
   const redirectId = "35b7cf1c-f44a-47fc-9bbc-fd5df7df8bb9"
+  const fixedArtifactId = "49e336cf-8fa0-4ee4-ae42-a6c90bd4041c"
+  const chunkedArtifactId = "d667f310-7c3b-4c15-a326-cb7a6be71f3f"
+  const oversizedArtifactId = "209420c7-95ad-43db-ac93-b064cd857b19"
+  const staged = {
+    attachmentId: "f5a562c3-cf57-497e-87c2-9ca6752af591",
+    s3Key: `test/school/app/sessions/${sessionId}/0df88c67-b7bf-46d4-849a-c66fa3ff530a/report.txt`,
+    filename: "report.txt", contentType: "text/plain"
+  }
+  const adopted = { id: staged.attachmentId, name: staged.filename, content_type: staged.contentType, size_bytes: 10 * 1024 * 1024 }
   const created = { session_id: sessionId, created_at: "2026-12-01T00:00:00Z" }
   let configRequests = 0
   const submissions = []
@@ -40,7 +49,7 @@ test("agent HTTP transport bounds artifact downloads and checks action origins",
       if (++configRequests === 1) {
         response.writeHead(503).end("private settings error")
       } else {
-        response.writeHead(200).end(JSON.stringify({ data: { CHAT_AGENT_ID: agentId } }))
+        response.writeHead(200).end(JSON.stringify({ data: { CHAT_AGENT_ID: agentId.toUpperCase() } }))
       }
       return
     }
@@ -70,6 +79,21 @@ test("agent HTTP transport bounds artifact downloads and checks action origins",
       return
     }
     assert.ok(request.url.startsWith(`${sessionsPath}/${sessionId}/`))
+    if (request.url === `${sessionsPath}/${sessionId}/attachments/${staged.attachmentId}/adopt`) {
+      assert.equal(request.method, "POST")
+      assert.equal(request.headers.authorization, "Bearer tau_synthetic")
+      assert.equal(request.headers["x-deployment-secret"], "tas_synthetic")
+      assert.equal(request.headers["content-type"], "application/json")
+      let body = ""
+      request.setEncoding("utf8").on("data", chunk => { body += chunk })
+      request.on("end", () => {
+        assert.deepEqual(JSON.parse(body), {
+          s3_key: staged.s3Key, filename: staged.filename, content_type: staged.contentType
+        })
+        response.writeHead(200).end(JSON.stringify({ data: adopted }))
+      })
+      return
+    }
     if (request.method === "POST") {
       submissions.push({
         key: request.headers["idempotency-key"],
@@ -92,13 +116,14 @@ test("agent HTTP transport bounds artifact downloads and checks action origins",
       "Content-Encoding": "gzip"
     }
     const { pathname } = new URL(request.url, "http://127.0.0.1")
-    if (pathname.endsWith("/oversized")) {
+    if (pathname.endsWith(`/artifacts/${oversizedArtifactId}`)) {
       response.writeHead(200, { ...headers, "Content-Length": oversized.length }).end(oversized)
-    } else if (pathname.endsWith("/chunked")) {
+    } else if (pathname.endsWith(`/artifacts/${chunkedArtifactId}`)) {
       response.writeHead(200, headers)
       response.write(compressed.subarray(0, 12))
       response.end(compressed.subarray(12))
     } else {
+      assert.equal(pathname, `${sessionsPath}/${sessionId}/artifacts/${fixedArtifactId}`)
       response.writeHead(200, { ...headers, "Content-Length": compressed.length }).end(compressed)
     }
   })
@@ -159,16 +184,22 @@ test("agent HTTP transport bounds artifact downloads and checks action origins",
     }
   })
 
+  await t.test("posts only the staged key and metadata and reads a 10 MiB attachment receipt", async () => {
+    const request = new Request(app, { method: "POST", headers: { cookie, origin: app } })
+    const receipt = await runWithRequest({ request }, () => adoptAgentAttachment(sessionId, staged))
+    assert.deepEqual(receipt, adopted)
+  })
+
   await t.test("handles fixed-length and chunked gzip using the decoded size", async () => {
     const context = { request: new Request(app, { headers: { cookie } }) }
-    const download = (id) => runWithRequest(context, () => downloadAgentArtifact(sessionId, id))
-    for (const id of ["compressed", "chunked"]) {
+    const download = (id) => runWithRequest(context, () => downloadAgentArtifact(sessionId.toUpperCase(), id.toUpperCase()))
+    for (const id of [fixedArtifactId, chunkedArtifactId]) {
       const response = await download(id)
       assert.equal(response.headers.get("content-length"), String(bytes.length))
       assert.equal(response.headers.get("content-encoding"), null)
       assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes)
     }
-    await assert.rejects(download("oversized"), { status: 502, body: { error: "invalid_artifact_download" } })
+    await assert.rejects(download(oversizedArtifactId), { status: 502, body: { error: "invalid_artifact_download" } })
     assert.deepEqual(encodings, ["identity", "identity", "identity"])
   })
 
@@ -202,7 +233,8 @@ test("agent HTTP transport bounds artifact downloads and checks action origins",
         contentType: "text/plain", bytes
       }
     )), TypeError)
-    assert.equal(redirectResponses, 2)
+    await assert.rejects(runWithRequest(action(), () => adoptAgentAttachment(redirectId, staged)), TypeError)
+    assert.equal(redirectResponses, 3)
     assert.equal(redirectTargetRequests, 0)
   })
 })

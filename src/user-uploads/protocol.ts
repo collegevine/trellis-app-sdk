@@ -16,11 +16,12 @@ export interface UploadTicketRequest {
   filename: string
   contentType: string
   size: number
+  agentSessionId?: string
 }
 
 /**
  * The server's answer: where to PUT the bytes, and the key the app will use to
- * refer to the file afterwards. The URL is single-use and short-lived.
+ * refer to the file afterwards. The URL is short-lived.
  */
 export interface UploadTicket {
   s3Key: string
@@ -31,9 +32,9 @@ export interface UploadTicket {
  * Why a ticket was refused. Returned as `{ error: <code> }` with status 400.
  *
  * - `invalid_file` — no filename, or a size that is not a positive integer.
- * - `file_too_large` — size above `TRELLIS_APP_UPLOADS_MAX_BYTES`.
+ * - `file_too_large` — size above the app or agent upload limit.
  * - `unsupported_file_type` — missing or malformed `contentType`.
- * - `invalid_request` — body is not JSON, or not an object.
+ * - `invalid_request` — malformed request or invalid agent session UUID.
  */
 export type UploadTicketErrorCode =
   | "invalid_file"
