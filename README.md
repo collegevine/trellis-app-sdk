@@ -641,6 +641,11 @@ npm test
 npm run build
 ```
 
+Every push to `main` publishes a new version to the Apps registry (our private
+npm registry), and moves its `latest` tag (see `scripts/publish.sh`). The patch
+number is the count of commits on `main`. To change the major or minor version,
+edit `version` in `package.json`.
+
 ### End-to-end tests against Rails
 
 The Tasks and Missions suites (`e2e/tasks.test.mjs`, `e2e/missions.test.mjs`)
