@@ -83,7 +83,8 @@ access to pages. For agent calls the SDK reads the current request’s signed,
 unexpired session and sends its access token as the bearer together with
 `X-Deployment-Secret`. Rails verifies that the token and the serving deployment
 belong to the same app and that the subject has access. Keep the deployment secret
-on the server. Return only the execution-scoped stream grant to browser code.
+on the server. Browser code can receive an execution-scoped stream grant or
+a short-lived upload URL for a specific attachment. Keep both out of logs.
 
 The agent does not write `middleware.ts`. Trellis injects it into the
 deployed file set (on top of the agent's tarball) whenever an app is
@@ -376,7 +377,7 @@ failure is why this path exists.
 In the browser, import `uploadFile` from `/client`. It asks the app's server
 for a presigned URL using a route the SDK handles, then uploads the file
 directly to S3. For a [chat attachment](#attach-a-file-to-an-agent-turn),
-pass `agentSessionId` when uploading. Regular uploads do not belong to a chat.
+use `uploadAgentAttachment` so the file belongs to that conversation.
 
 ```tsx
 import { uploadFile } from "@collegevine/trellis-app-sdk/client"
@@ -570,69 +571,56 @@ const page = await chat.listSessions({ limit: 25 })
 accepted turn. Use `chat.listSessions({ source: "current" })` to show chats
 started in this app, or pass a specific source such as `app:<uuid>`.
 The filter only narrows the list. Continuing a chat leaves its original source
-unchanged. Each item contains `session_id` and `created_at`.
-The default page size is 25 and the maximum is 50. When `page.next` is present,
-pass it as `after` with the same filter to read the next page. To open a saved chat, pass its
+unchanged. The chat with the most recently accepted message comes first.
+Each item contains `session_id` and the original `created_at`. Keep the returned
+order when displaying the list.
+
+The default page size is 25 and the maximum is 50. Pass `page.next` as `after`
+with the same filter to read the next page. A new message can move a chat
+between pages. Deduplicate by `session_id` when appending pages and refresh
+from the first page when a message arrives. To open a saved chat, pass its
 `session_id` to `chat.getHistory`.
 
 ### Attach a file to an agent turn
 
-For a browser file, create or select a chat first. Call
-[`uploadFile`](#user-file-uploads) with its session UUID. The SDK signs a
-fresh storage key for this app and session. The browser sends the bytes
-directly to S3. Only the key and metadata go through the app server, so the
-file does not have to fit inside a Lambda request.
-
-Use a supported content type for both the upload and adoption. If
-`File.type` is empty, `uploadFile` falls back to `application/octet-stream`,
-which the agent can reject. For a PDF, set the type explicitly.
+For a browser file, select a chat first. `uploadAgentAttachment` hashes the
+file and sends the metadata to your app. Orchestrator issues a short-lived
+URL for a single upload. The browser sends the bytes directly to S3, then
+asks the app to verify the upload. The file must have a supported media type
+in `file.type`. Keep the attachment ID for retries.
 
 ```ts
-import { uploadFile } from "@collegevine/trellis-app-sdk/client"
+import { uploadAgentAttachment } from "@collegevine/trellis-app-sdk/client"
 
-const file = new File([selectedPdf], selectedPdf.name, { type: "application/pdf" })
-const { s3Key } = await uploadFile(file, { agentSessionId: sessionId })
-const staged = {
-  attachmentId: crypto.randomUUID(),
-  s3Key,
-  filename: file.name,
-  contentType: file.type
-}
-
-// Keep staged and retry just this request if the response is lost.
-const response = await fetch(`/chat/${sessionId}/attachments`, {
-  method: "POST",
-  headers: { "Content-Type": "application/json" },
-  body: JSON.stringify(staged)
+const attachmentId = crypto.randomUUID()
+const attachment = await uploadAgentAttachment(file, {
+  endpoint: `/chat/${sessionId}/attachments`,
+  attachmentId
 })
-if (!response.ok) throw new Error("Could not attach file")
-const attachment = await response.json()
 ```
 
-In your authenticated `POST /chat/:sessionId/attachments` action, call
-`chat.adoptAttachment`. The platform checks the signed-in user's access to
-the selected session and requires a key scoped to this app and session. A
-regular upload or a file staged for another session cannot be adopted.
-If your app has additional file permissions, check them before adoption.
-For an existing private file, look it up using the current user and chat.
-Never use a browser-supplied key as proof of ownership. The staged
-object remains in app storage under the normal Apps retention policy after
-adoption and after the chat closes.
+Register the same action for `POST /chat/:sessionId/attachments` and
+`POST /chat/:sessionId/attachments/:attachmentId/complete`. Choose the agent
+on the server. Both calls require the signed-in user's access to the session.
+Apply any additional app-specific file permissions in the action.
 
 ```ts
 import { agent, getAppConfig } from "@collegevine/trellis-app-sdk"
 
 export async function action({ request, params }: ActionFunctionArgs) {
+  if (request.method !== "POST") return new Response(null, { status: 405 })
   const { ADMISSIONS_AGENT_ID } = await getAppConfig()
   if (!ADMISSIONS_AGENT_ID) return new Response("Chat unavailable", { status: 503 })
   const chat = agent(ADMISSIONS_AGENT_ID)
-  const { attachmentId, s3Key, filename, contentType } = await request.json()
-  const attachment = await chat.adoptAttachment(params.sessionId!, {
-    attachmentId, s3Key, filename, contentType
-  })
-  return Response.json(attachment)
+  const result = params.attachmentId
+    ? await chat.completeAttachment(params.sessionId!, params.attachmentId)
+    : await chat.prepareAttachment(params.sessionId!, await request.json())
+  return Response.json(result, { headers: { "Cache-Control": "private, no-store" } })
 }
 ```
+
+Keep the upload URL out of logs and persistent storage. If your app sets
+a Content Security Policy, allow the upload origin in `connect-src`.
 
 For files generated on the server, `chat.uploadAttachment` accepts raw
 bytes. Both helpers return the same attachment reference. Pass its ID in
@@ -652,16 +640,18 @@ await chat.submitExecution(sessionId, {
 })
 ```
 
-For an attachment retry, reuse the UUID, metadata and staged key or bytes.
+For an attachment retry, reuse the UUID, metadata and bytes. If the file
+is already verified, the browser helper skips the S3 upload.
 For a turn retry, keep the same idempotency key and attachment IDs in the
 same order. Unsent files belong to the app that uploaded them in this
 session. Reuse the IDs after redeploying the same app. Switching to another
 app before sending requires fresh uploads and UUIDs.
 
 A turn accepts up to five nonempty files totaling 10 MiB. Browser uploads
-also respect the app's file size limit. To read attached files, the agent
-needs access to `mcp__attachments__read_attachment`. Conversation history
-includes attachment names and media types.
+also respect the app's file size limit. Ready files and active reservations
+count toward the session limit of 32 files and 32 MiB. To accept turns with
+files, the agent must allow `mcp__attachments__read_attachment` with
+`auto_run`. Conversation history includes attachment names and media types.
 
 Keep the same session ID for the chat and use a new idempotency key of 1–128
 visible ASCII characters for each turn. Retry the same text with the same key.

@@ -28,9 +28,8 @@ let cachedClient: S3Client | null = null
 export async function presignUpload(
   ticket: UploadTicketRequest
 ): Promise<UploadTicket> {
-  const scope = ticket.agentSessionId ? `sessions/${ticket.agentSessionId}/` : ""
   const s3Key =
-    `${readEnv(ENV_UPLOADS_PREFIX)}${scope}${crypto.randomUUID()}` +
+    `${readEnv(ENV_UPLOADS_PREFIX)}${crypto.randomUUID()}` +
     `/${sanitizeFilename(ticket.filename)}`
   cachedClient ??= new S3Client({ region: readEnv(ENV_AWS_REGION) })
 

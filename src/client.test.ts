@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { UploadError, uploadFile } from "./client.js"
+import { UploadError, uploadAgentAttachment, uploadFile } from "./client.js"
 import { UPLOAD_TICKET_PATH } from "./user-uploads/protocol.js"
 
 const PRESIGNED_URL = "https://cv-apps-user-uploads.s3.us-east-1.amazonaws.com/production/s/a/uid/receipt.pdf?X-Amz-Signature=abc"
@@ -123,21 +123,6 @@ describe("uploadFile", () => {
     expect(FakeXhr.last!.headers["Content-Type"]).toBe("application/octet-stream")
   })
 
-  it("includes the selected agent session only in the ticket request", async () => {
-    const agentSessionId = "351ff4dd-b467-4612-ba96-2b733efd2db1"
-    fetchMock.mockResolvedValue(ticketResponse())
-    const pdf = file()
-
-    const uploaded = uploadFile(pdf, { agentSessionId })
-    await vi.waitUntil(() => FakeXhr.last)
-    expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toEqual({
-      filename: pdf.name, contentType: pdf.type, size: pdf.size, agentSessionId
-    })
-    expect(FakeXhr.last!.headers).toEqual({ "Content-Type": pdf.type })
-    FakeXhr.last!.succeed()
-    expect(await uploaded).toEqual({ s3Key: S3_KEY })
-  })
-
   it("reports progress as bytes reach storage", async () => {
     fetchMock.mockResolvedValue(ticketResponse())
     const onProgress = vi.fn()
@@ -222,5 +207,124 @@ describe("uploadFile", () => {
 
     await expect(uploaded).rejects.toThrow("user cancelled")
     expect(FakeXhr.last!.aborted).toBe(true)
+  })
+})
+
+describe("uploadAgentAttachment", () => {
+  const origin = "https://admissions.apps.example.test"
+  const endpoint = "/chat/351ff4dd-b467-4612-ba96-2b733efd2db1/attachments"
+  const id = "f5a562c3-cf57-497e-87c2-9ca6752af591"
+  const options = { endpoint, attachmentId: id.toUpperCase() }
+  const text = new File(["abc"], "note.txt", { type: "text/plain" })
+  const ticket = {
+    id, ready: false, upload_url: "https://s3.example.test/pending?signature=secret",
+    expires_at: "2099-01-01T00:00:00Z"
+  }
+  const receipt = { id, name: text.name, content_type: text.type, size_bytes: text.size }
+  const putHeaders = {
+    "Content-Type": "text/plain",
+    "If-None-Match": "*",
+    "x-amz-checksum-sha256": "ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0="
+  }
+
+  beforeEach(() => {
+    vi.stubGlobal("location", new URL(origin))
+  })
+
+  it("sends only metadata to the selected session and writes the file directly without credentials", async () => {
+    fetchMock.mockResolvedValueOnce(Response.json(ticket))
+      .mockResolvedValueOnce(new Response())
+      .mockResolvedValueOnce(Response.json(receipt))
+    expect(await uploadAgentAttachment(text, options)).toEqual(receipt)
+
+    const [prepare, put, complete] = fetchMock.mock.calls
+    expect(prepare![0]).toBe(origin + endpoint)
+    expect(prepare![1]).toMatchObject({ method: "POST", mode: "same-origin", redirect: "error", cache: "no-store" })
+    expect(JSON.parse(prepare![1].body)).toEqual({
+      attachmentId: id, filename: text.name, contentType: "text/plain", sizeBytes: 3,
+      sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    })
+    expect(put![0]).toBe(ticket.upload_url)
+    expect(put![1]).toMatchObject({ method: "PUT", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer" })
+    expect(put![1].headers).toEqual(putHeaders)
+    expect(put![1].body).toBe(text)
+    expect(complete![0]).toBe(`${origin}${endpoint}/${id}/complete`)
+    expect(complete![1]).toMatchObject({ method: "POST", mode: "same-origin", redirect: "error", body: "{}" })
+  })
+
+  it("recovers an earlier completion without uploading twice", async () => {
+    fetchMock.mockResolvedValueOnce(Response.json({ id, ready: true })).mockResolvedValueOnce(Response.json(receipt))
+    expect(await uploadAgentAttachment(text, options)).toEqual(receipt)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(FakeXhr.last).toBeUndefined()
+  })
+
+  it("confirms the object on a lost PUT response", async () => {
+    fetchMock.mockResolvedValueOnce(Response.json(ticket))
+      .mockRejectedValueOnce(new TypeError(ticket.upload_url))
+      .mockResolvedValueOnce(Response.json(receipt))
+    expect(await uploadAgentAttachment(text, options)).toEqual(receipt)
+  })
+
+  it("reports progress and requires authorization on completion, even on a retry conflict", async () => {
+    fetchMock.mockResolvedValueOnce(Response.json(ticket)).mockResolvedValueOnce(new Response(null, { status: 403 }))
+    const onProgress = vi.fn()
+    const result = uploadAgentAttachment(text, { ...options, onProgress })
+    await vi.waitUntil(() => FakeXhr.last)
+    const xhr = FakeXhr.last!
+    expect(xhr.headers).toEqual(putHeaders)
+    xhr.upload.onprogress!({ loaded: 2, total: 3 })
+    expect(onProgress).toHaveBeenCalledWith({ loaded: 2, total: 3 })
+    xhr.fail(412, ticket.upload_url)
+    await expect(result).rejects.toMatchObject({ status: 403, body: null })
+    expect(fetchMock.mock.calls[1]![0]).toBe(`${origin}${endpoint}/${id}/complete`)
+  })
+
+  it("does not expose signed URLs or storage error bodies", async () => {
+    fetchMock.mockResolvedValueOnce(Response.json(ticket))
+    const result = uploadAgentAttachment(text, { ...options, onProgress: vi.fn() })
+    await vi.waitUntil(() => FakeXhr.last)
+    FakeXhr.last!.fail(403, ticket.upload_url)
+    await expect(result).rejects.toMatchObject({ status: 403, body: null, message: "Attachment upload failed" })
+    expect(fetchMock).toHaveBeenCalledOnce()
+  })
+
+  it("aborts a direct upload without completing it", async () => {
+    fetchMock.mockResolvedValueOnce(Response.json(ticket))
+    const controller = new AbortController()
+    const result = uploadAgentAttachment(text, { ...options, onProgress: vi.fn(), signal: controller.signal })
+    await vi.waitUntil(() => FakeXhr.last)
+    controller.abort(new Error("cancelled"))
+    await expect(result).rejects.toThrow("cancelled")
+    expect(FakeXhr.last!.aborted).toBe(true)
+    expect(fetchMock).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    { upload_url: "http://external.example.test/path?sig=x" },
+    { upload_url: "https://secret@storage.example.test/?sig=x" },
+    { upload_url: "https://storage.example.test/?sig=x#fragment" },
+    { upload_url: origin + "/example?sig=x" },
+    { expires_at: "1999-01-01T00:00:00Z" },
+    { id: "351ff4dd-b467-4612-ba96-2b733efd2db1" }
+  ])("rejects unsafe upload ticket %# without sending any bytes", async changes => {
+    fetchMock.mockResolvedValueOnce(Response.json({ ...ticket, ...changes }))
+    await expect(uploadAgentAttachment(text, options)).rejects.toMatchObject({ status: 502, body: null })
+    expect(fetchMock).toHaveBeenCalledOnce()
+    expect(FakeXhr.last).toBeUndefined()
+  })
+
+  it("refuses a cross-origin endpoint and a file over 10 MiB before any request", async () => {
+    await expect(uploadAgentAttachment(text, { ...options, endpoint: "//other.example.test" })).rejects.toMatchObject({ status: 400 })
+    await expect(uploadAgentAttachment(new File([new Uint8Array(10 * 1024 * 1024 + 1)], "big", {
+      type: "text/plain"
+    }), options)).rejects.toMatchObject({ status: 400 })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it("rejects a mismatched completion receipt", async () => {
+    fetchMock.mockResolvedValueOnce(Response.json({ id, ready: true }))
+      .mockResolvedValueOnce(Response.json({ ...receipt, size_bytes: 17 }))
+    await expect(uploadAgentAttachment(text, options)).rejects.toMatchObject({ status: 502 })
   })
 })

@@ -16,7 +16,6 @@ export interface UploadTicketRequest {
   filename: string
   contentType: string
   size: number
-  agentSessionId?: string
 }
 
 /**
@@ -32,9 +31,9 @@ export interface UploadTicket {
  * Why a ticket was refused. Returned as `{ error: <code> }` with status 400.
  *
  * - `invalid_file` — no filename, or a size that is not a positive integer.
- * - `file_too_large` — size above the app or agent upload limit.
+ * - `file_too_large` — size above `TRELLIS_APP_UPLOADS_MAX_BYTES`.
  * - `unsupported_file_type` — missing or malformed `contentType`.
- * - `invalid_request` — malformed request or invalid agent session UUID.
+ * - `invalid_request` — body is not JSON, or not an object.
  */
 export type UploadTicketErrorCode =
   | "invalid_file"

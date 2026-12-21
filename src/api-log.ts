@@ -80,6 +80,8 @@ function safeEmit(
 ): void {
   try {
     const { pathname, search } = new URL(url)
+    // Chat URLs can identify a conversation and include private filenames.
+    // A fetch error can repeat the full URL, so redact it on failure too.
     const path = pathname.replace(
       /\/orchestrator_agents\/[^/]+\/sessions(?:\/.*)?$/,
       "/orchestrator_agents/:orchestrator_agent_id/sessions"

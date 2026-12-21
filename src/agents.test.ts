@@ -23,11 +23,12 @@ const EXECUTION_PATH = `${SESSION_PATH}/executions/${EXECUTION_ID}`
 const INPUT_PATH = `${EXECUTION_PATH}/user-input-requests`
 const EXECUTION_INPUT = { text: "Compare these options.", idempotencyKey: "turn-1" }
 
-const STAGED_FILE = {
+const FILE_INPUT = {
   attachmentId: ATTACHMENT_ID,
   filename: "Census 2027.csv",
   contentType: "text/csv",
-  s3Key: `test/school/app/sessions/${SESSION_ID}/0df88c67-b7bf-46d4-849a-c66fa3ff530a/Census_2027.csv`
+  sizeBytes: 1024,
+  sha256: "12".repeat(32)
 }
 
 const fetchMock = vi.fn<typeof fetch>()
@@ -230,28 +231,97 @@ describe("agent executions", () => {
     })
   })
 
-  it("adopts an authorized file by key and retries the same attachment without fetching bytes", async () => {
-    const attachment = { id: ATTACHMENT_ID, name: STAGED_FILE.filename, content_type: "text/csv", size_bytes: 1024 }
-    fetchMock.mockImplementation(async () => jsonResponse(200, { data: attachment }))
-    const record = { ...STAGED_FILE, attachmentId: ATTACHMENT_ID.toUpperCase(), privateNote: "internal" }
-    const adopt = () => client.adoptAttachment(SESSION_ID.toUpperCase(), record)
+  it("posts only the intended attachment metadata and validates the returned upload ticket", async () => {
+    const ticket = {
+      id: ATTACHMENT_ID, ready: false,
+      upload_url: "https://storage.example.test/blob?signature=test", expires_at: "2037-01-01T00:00:00Z"
+    }
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { data: ticket }))
+      .mockResolvedValueOnce(jsonResponse(200, { data: { id: ATTACHMENT_ID, ready: true } }))
+    const record = { ...FILE_INPUT, attachmentId: ATTACHMENT_ID.toUpperCase(), contentType: "TEXT/CSV", privateNote: "internal" }
+    const prepare = () => client.prepareAttachment(SESSION_ID.toUpperCase(), record)
 
-    expect(await withSession(adopt)).toEqual(attachment)
-    expect(await withSession(adopt)).toEqual(attachment)
-
-    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(await withSession(prepare)).toEqual(ticket)
+    expect(await withSession(prepare)).toEqual({ id: ATTACHMENT_ID, ready: true })
     expect(fetchMock.mock.calls[0]).toEqual(fetchMock.mock.calls[1])
-    expectRequest(`${SESSION_PATH}/attachments/${ATTACHMENT_ID}/adopt`, "POST", {
-      s3_key: STAGED_FILE.s3Key, filename: STAGED_FILE.filename, content_type: STAGED_FILE.contentType
+    expectRequest(`${SESSION_PATH}/attachments`, "POST", {
+      id: ATTACHMENT_ID, name: FILE_INPUT.filename, content_type: "text/csv", size_bytes: 1024, sha256: FILE_INPUT.sha256
     })
   })
 
-  it("propagates an adoption refusal without trying to read the object", async () => {
-    fetchMock.mockResolvedValueOnce(jsonResponse(404, { error: "file_not_found" }))
+  it("completes using a fresh user request and only the session and attachment UUIDs", async () => {
+    const data = { id: ATTACHMENT_ID, name: FILE_INPUT.filename, content_type: "text/csv", size_bytes: 1024 }
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { data }))
+    const receipt = await withSession(() => client.completeAttachment(SESSION_ID, ATTACHMENT_ID.toUpperCase()))
+    expect(receipt).toEqual(data)
+    expectRequest(`${SESSION_PATH}/attachments/${ATTACHMENT_ID}/complete`, "POST", {})
+  })
 
-    await expect(withSession(() => client.adoptAttachment(SESSION_ID, STAGED_FILE)))
-      .rejects.toMatchObject({ status: 404, body: { error: "file_not_found" } })
+  it("propagates permission loss on completion without fetching the object", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(403, { error: "invalid_grant" }))
+    await expect(withSession(() => client.completeAttachment(SESSION_ID, ATTACHMENT_ID)))
+      .rejects.toMatchObject({ status: 403, body: { error: "invalid_grant" } })
     expect(fetchMock).toHaveBeenCalledOnce()
+  })
+
+  it("rejects incorrect checksums and enforces both attachment and app limits before contacting Rails", async () => {
+    const prepare = (changes: Partial<typeof FILE_INPUT>) =>
+      withSession(() => client.prepareAttachment(SESSION_ID, { ...FILE_INPUT, ...changes }))
+    for (const changes of [{ sha256: "bad" }, { sizeBytes: 0 }, { sizeBytes: 10 * 1024 * 1024 + 1 }]) {
+      await expect(prepare(changes)).rejects.toMatchObject({ status: 400 })
+    }
+    vi.stubEnv("TRELLIS_APP_UPLOADS_MAX_BYTES", "1023")
+    await expect(prepare({})).rejects.toMatchObject({ status: 400 })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it("rejects an attachment ticket issued for another file", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { data: { id: INPUT_ID, ready: true } }))
+    await expect(withSession(() => client.prepareAttachment(SESSION_ID, FILE_INPUT)))
+      .rejects.toMatchObject({ status: 502, body: { error: "invalid_attachment_ticket" } })
+  })
+
+  it("redacts malformed attachment tickets and transport failures, including the cause", async () => {
+    const url = "https://storage.example.test/object?X-Amz-Signature=SENTINEL"
+    fetchMock.mockResolvedValueOnce(new Response(`{"data":{"upload_url":"${url}"`))
+      .mockResolvedValueOnce(jsonResponse(200, null))
+      .mockResolvedValueOnce(jsonResponse(200, { data: { id: ATTACHMENT_ID, ready: false, upload_url: url } }))
+      .mockRejectedValueOnce(new TypeError(url, { cause: new Error(url) }))
+
+    for (let i = 0; i < 4; i++) {
+      const failure = withSession(() => client.prepareAttachment(SESSION_ID, FILE_INPUT))
+      await expect(failure).rejects.toMatchObject({
+        name: "TrellisAppApiError", message: "Invalid attachment ticket", status: 502
+      })
+      const error = await failure.catch(error => error)
+      expect(error.body).toEqual({ error: "invalid_attachment_ticket" })
+      expect(error.cause).toBeUndefined()
+      expect(JSON.stringify(error)).not.toContain("SENTINEL")
+    }
+  })
+
+  it("keeps only the status, known code and numeric retry hint on failed attachment requests", async () => {
+    const url = "https://storage.example.test/object?X-Amz-Signature=SENTINEL"
+    fetchMock.mockResolvedValueOnce(jsonResponse(503, {
+      error: "temporarily_unavailable", message: url, details: { upload_url: url }
+    }, { "Retry-After": "12" }))
+      .mockResolvedValueOnce(jsonResponse(409, { error: url }, { "Retry-After": url }))
+      .mockResolvedValueOnce(new Response(url, { status: 403 }))
+
+    for (const [status, body, retryAfter] of [
+      [503, { error: "temporarily_unavailable" }, "12"],
+      [409, null, undefined],
+      [403, null, undefined]
+    ] as const) {
+      const failure = withSession(() => client.prepareAttachment(SESSION_ID, FILE_INPUT))
+      await expect(failure).rejects.toMatchObject({
+        name: "TrellisAppApiError", message: "Attachment request failed", status, retryAfter
+      })
+      const error = await failure.catch(error => error)
+      expect(error.body).toEqual(body)
+      expect(error.cause).toBeUndefined()
+      expect(JSON.stringify(error)).not.toContain("SENTINEL")
+    }
   })
 
   it("keeps attachment order and the exact idempotency key while normalizing UUIDs", async () => {
@@ -678,7 +748,8 @@ describe("agent input and lifecycle controls", () => {
 function agentActions() {
   return [
     client.createSession({ idempotencyKey: "open-1" }),
-    client.adoptAttachment(SESSION_ID, STAGED_FILE),
+    client.prepareAttachment(SESSION_ID, FILE_INPUT),
+    client.completeAttachment(SESSION_ID, ATTACHMENT_ID),
     client.uploadAttachment(SESSION_ID, {
       attachmentId: ATTACHMENT_ID, filename: "note.txt", bytes: new Uint8Array([1]), contentType: "text/plain"
     }),
@@ -742,7 +813,9 @@ describe("agent access", () => {
         await expect(client.respondToInputRequest(SESSION_ID, EXECUTION_ID, id, { outcome: "denied" }))
           .rejects.toMatchObject({ status: 400 })
         await expect(client.downloadArtifact(SESSION_ID, id)).rejects.toMatchObject({ status: 400 })
-        await expect(client.adoptAttachment(SESSION_ID, { ...STAGED_FILE, attachmentId: id }))
+        await expect(client.prepareAttachment(SESSION_ID, { ...FILE_INPUT, attachmentId: id }))
+          .rejects.toMatchObject({ status: 400 })
+        await expect(client.completeAttachment(SESSION_ID, id))
           .rejects.toMatchObject({ status: 400 })
         await expect(client.uploadAttachment(SESSION_ID, {
           attachmentId: id, filename: "note.txt", bytes: new Uint8Array([1]), contentType: "text/plain"

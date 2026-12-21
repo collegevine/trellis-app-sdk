@@ -9,7 +9,13 @@ import {
   TrellisAppApiError
 } from "./http.js"
 import { parseAgentExecutionStreamGrant, type AgentExecutionStreamGrant } from "./agent-stream.js"
-import { MAX_INPUT_ATTACHMENT_BYTES, MAX_TURN_ATTACHMENTS } from "./agent-attachments.js"
+import {
+  MAX_INPUT_ATTACHMENT_BYTES,
+  MAX_TURN_ATTACHMENTS,
+  parseAttachmentTicket,
+  type AgentAttachmentTicket
+} from "./agent-attachments.js"
+import { ENV_UPLOADS_MAX_BYTES } from "./env.js"
 import type { JsonValue } from "./ontology.js"
 import { canonicalUuid } from "./uuid.js"
 
@@ -48,7 +54,7 @@ export interface SubmitAgentExecutionInput {
   text: string
   /** 1–128 visible ASCII characters. Reuse the key only for the same turn. */
   idempotencyKey: string
-  /** Up to five IDs returned by `uploadAttachment` or `adoptAttachment` in this session. */
+  /** Up to five IDs returned by `uploadAttachment` or `completeAttachment` in this session. */
   attachmentIds?: readonly string[]
 }
 
@@ -66,9 +72,10 @@ interface AgentAttachmentMetadata {
   contentType: string
 }
 
-export interface AdoptAgentAttachmentInput extends AgentAttachmentMetadata {
-  /** An app-owned upload that the signed-in user can use in this session. */
-  s3Key: string
+export interface PrepareAgentAttachmentInput extends AgentAttachmentMetadata {
+  sizeBytes: number
+  /** Lowercase hexadecimal SHA-256 of the exact file. */
+  sha256: string
 }
 
 export interface UploadAgentAttachmentInput extends AgentAttachmentMetadata {
@@ -253,13 +260,11 @@ export interface AgentClient {
   /** Upload a file from the server. Pass the returned ID to `submitExecution` in this session. */
   uploadAttachment(sessionId: string, input: UploadAgentAttachmentInput): Promise<AgentAttachmentReference>
 
-  /**
-   * Attach a file staged with the browser's `uploadFile(file, { agentSessionId })`.
-   * The API checks the signed-in user's session and requires an upload scoped
-   * to this app and session. Apply any additional file permissions in your app.
-   * Reuse the same attachment UUID and file on retries.
-   */
-  adoptAttachment(sessionId: string, input: AdoptAgentAttachmentInput): Promise<AgentAttachmentReference>
+  /** Reserve an attachment for a direct browser upload. Return the ticket with Cache-Control: no-store. */
+  prepareAttachment(sessionId: string, input: PrepareAgentAttachmentInput): Promise<AgentAttachmentTicket>
+
+  /** Verify an uploaded file and return its reference. Safe to retry with the same ID. */
+  completeAttachment(sessionId: string, attachmentId: string): Promise<AgentAttachmentReference>
 
   /**
    * Resend the original input or replace its text in a new execution.
@@ -382,11 +387,34 @@ export function agent(agentId: string): AgentClient {
       return requestRaw<AgentAttachmentReference>(path, bytes, "application/octet-stream", "PUT")
     },
 
-    async adoptAttachment(sessionId, { attachmentId, s3Key, filename, contentType }) {
+    async prepareAttachment(sessionId, { attachmentId, filename, contentType, sizeBytes, sha256 }) {
       requireAgentAction()
       const id = requireUuid(attachmentId, "attachment")
-      return request<AgentAttachmentReference>(sessionPath(sessionId, `/attachments/${id}/adopt`), {
-        method: "POST", body: { s3_key: s3Key, filename, content_type: contentType }
+      const appLimit = Number(process.env[ENV_UPLOADS_MAX_BYTES] ?? MAX_INPUT_ATTACHMENT_BYTES)
+      if (!Number.isInteger(appLimit) || !Number.isInteger(sizeBytes) || sizeBytes < 1 ||
+          sizeBytes > Math.min(appLimit, MAX_INPUT_ATTACHMENT_BYTES) ||
+          typeof sha256 !== "string" || !/^[a-f0-9]{64}$/.test(sha256) || typeof contentType !== "string") {
+        throw new TrellisAppApiError("Invalid attachment metadata", 400, { error: "invalid_request" })
+      }
+      const path = sessionPath(sessionId, "/attachments")
+      try {
+        const data = await request(path, {
+          method: "POST",
+          body: { id, name: filename, content_type: contentType.toLowerCase(), size_bytes: sizeBytes, sha256 }
+        })
+        const ticket = parseAttachmentTicket(data, id)
+        if (ticket) return ticket
+      } catch (error) {
+        throw attachmentTicketError(error)
+      }
+      throw attachmentTicketError()
+    },
+
+    async completeAttachment(sessionId, attachmentId) {
+      requireAgentAction()
+      const id = requireUuid(attachmentId, "attachment")
+      return request<AgentAttachmentReference>(sessionPath(sessionId, `/attachments/${id}/complete`), {
+        method: "POST", body: {}
       })
     },
 
@@ -477,6 +505,24 @@ export function agent(agentId: string): AgentClient {
       })
     }
   }
+}
+
+// A malformed response or transport error can contain the signed URL. Only
+// return known error codes and the numeric retry hint from the chat API.
+const ATTACHMENT_ERROR_CODES = new Set([
+  "invalid_request", "invalid_grant", "unauthorized", "forbidden", "not_found",
+  "attachment_quota_exceeded", "execution_conflict", "file_too_large",
+  "execution_capacity", "rate_limited", "temporarily_unavailable"
+])
+
+function attachmentTicketError(error?: unknown): TrellisAppApiError {
+  if (error instanceof TrellisAppApiError && error.status >= 400 && error.status <= 599) {
+    const code = (error.body as { error?: unknown } | null)?.error
+    const body = typeof code === "string" && ATTACHMENT_ERROR_CODES.has(code) ? { error: code } : null
+    const retryAfter = error.retryAfter && /^[0-9]{1,6}$/.test(error.retryAfter) ? error.retryAfter : undefined
+    return new TrellisAppApiError("Attachment request failed", error.status, body, retryAfter)
+  }
+  return new TrellisAppApiError("Invalid attachment ticket", 502, { error: "invalid_attachment_ticket" })
 }
 
 async function artifactResponse(response: Response, signal?: AbortSignal): Promise<Response> {

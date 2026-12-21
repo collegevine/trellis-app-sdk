@@ -131,7 +131,7 @@ export function requireAuthenticatedMode(operation: string): void {
 
 // A sibling app can submit a form to this app. The browser can attach this
 // app's host-only cookie to that same-site POST, so require the exact origin.
-export function isSameOriginAction({ url, headers, method }: Request): boolean {
+function isSameOriginAction({ url, headers, method }: Request): boolean {
   const site = headers.get("Sec-Fetch-Site")
   const origin = headers.get("Origin")
   return ["POST", "PUT", "PATCH", "DELETE"].includes(method) &&

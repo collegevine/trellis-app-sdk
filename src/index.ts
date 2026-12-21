@@ -59,7 +59,6 @@ export type { ConstituentProperties } from "./constituent-properties.js"
 
 export { agent } from "./agents.js"
 export type {
-  AdoptAgentAttachmentInput,
   AgentArtifactReference,
   AgentAttachmentReference,
   AgentClient,
@@ -81,12 +80,14 @@ export type {
   AgentSession,
   AgentSessionPage,
   ListAgentSessionsOptions,
+  PrepareAgentAttachmentInput,
   AgentToolEffect,
   AgentToolProgress,
   AgentWidget,
   SubmitAgentExecutionInput,
   UploadAgentAttachmentInput
 } from "./agents.js"
+export type { AgentAttachmentTicket } from "./agent-attachments.js"
 export type { AgentExecutionStreamGrant } from "./agent-stream.js"
 
 export {

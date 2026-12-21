@@ -1,10 +1,12 @@
 import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
 import { once } from "node:events"
 import { createServer } from "node:http"
 import { test } from "node:test"
 import { gzipSync } from "node:zlib"
 
 import { agent } from "../dist/index.js"
+import { uploadAgentAttachment } from "../dist/client.js"
 import { SESSION_COOKIE } from "../dist/auth/cookies.js"
 import { runWithRequest } from "../dist/context.js"
 import { signedCookieHeader } from "../dist/cookies.js"
@@ -26,12 +28,14 @@ test("agent HTTP transport bounds artifact downloads and checks action origins",
   const fixedArtifactId = "49e336cf-8fa0-4ee4-ae42-a6c90bd4041c"
   const chunkedArtifactId = "d667f310-7c3b-4c15-a326-cb7a6be71f3f"
   const oversizedArtifactId = "209420c7-95ad-43db-ac93-b064cd857b19"
-  const staged = {
-    attachmentId: "f5a562c3-cf57-497e-87c2-9ca6752af591",
-    s3Key: `test/school/app/sessions/${sessionId}/0df88c67-b7bf-46d4-849a-c66fa3ff530a/report.txt`,
-    filename: "report.txt", contentType: "text/plain"
-  }
-  const adopted = { id: staged.attachmentId, name: staged.filename, content_type: staged.contentType, size_bytes: 10 * 1024 * 1024 }
+  const attachmentId = "f5a562c3-cf57-497e-87c2-9ca6752af591"
+  const fileBytes = Buffer.alloc(10 * 1024 * 1024, 0x61)
+  const sha256 = createHash("sha256").update(fileBytes).digest()
+  const metadata = { attachmentId, filename: "report.txt", contentType: "text/plain", sizeBytes: fileBytes.length, sha256: sha256.toString("hex") }
+  const receipt = { id: attachmentId, name: metadata.filename, content_type: metadata.contentType, size_bytes: fileBytes.length }
+  const uploads = `${sessionsPath}/${sessionId}/attachments`
+  let puts = 0
+  let ready = false
   const created = { session_id: sessionId, created_at: "2026-12-01T00:00:00Z" }
   const submissions = []
   let redirectResponses = 0
@@ -82,8 +86,26 @@ test("agent HTTP transport bounds artifact downloads and checks action origins",
       response.writeHead(307, { Location: "http://127.0.0.1:" + redirectTarget.address().port }).end()
       return
     }
+    if (request.url === "/storage?signature=test") {
+      assert.equal(request.method, "PUT")
+      assert.equal(request.headers.authorization, undefined)
+      assert.equal(request.headers["x-deployment-secret"], undefined)
+      assert.equal(request.headers.cookie, undefined)
+      assert.equal(request.headers["if-none-match"], "*")
+      assert.equal(request.headers["x-amz-checksum-sha256"], sha256.toString("base64"))
+      assert.equal(request.headers["content-type"], metadata.contentType)
+      assert.equal(Number(request.headers["content-length"]), fileBytes.length)
+      const chunks = []
+      request.on("data", chunk => chunks.push(chunk))
+      request.on("end", () => {
+        assert.ok(Buffer.concat(chunks).equals(fileBytes))
+        puts++
+        response.writeHead(200).end()
+      })
+      return
+    }
     assert.ok(request.url.startsWith(`${sessionsPath}/${sessionId}/`))
-    if (request.url === `${sessionsPath}/${sessionId}/attachments/${staged.attachmentId}/adopt`) {
+    if (request.url === uploads || request.url === `${uploads}/${attachmentId}/complete`) {
       assert.equal(request.method, "POST")
       assert.equal(request.headers.authorization, "Bearer tau_synthetic")
       assert.equal(request.headers["x-deployment-secret"], "tas_synthetic")
@@ -91,10 +113,19 @@ test("agent HTTP transport bounds artifact downloads and checks action origins",
       let body = ""
       request.setEncoding("utf8").on("data", chunk => { body += chunk })
       request.on("end", () => {
-        assert.deepEqual(JSON.parse(body), {
-          s3_key: staged.s3Key, filename: staged.filename, content_type: staged.contentType
-        })
-        response.writeHead(200).end(JSON.stringify({ data: adopted }))
+        if (request.url === uploads) {
+          assert.deepEqual(JSON.parse(body), { ...receipt, sha256: metadata.sha256 })
+          const ticket = ready ? { id: attachmentId, ready } : {
+            id: attachmentId, ready, expires_at: new Date(Date.now() + 300_000).toISOString(),
+            upload_url: `http://127.0.0.1:${server.address().port}/storage?signature=test`
+          }
+          response.writeHead(200).end(JSON.stringify({ data: ticket }))
+        } else {
+          assert.deepEqual(JSON.parse(body), {})
+          assert.equal(puts, 1)
+          ready = true
+          response.writeHead(200).end(JSON.stringify({ data: receipt }))
+        }
       })
       return
     }
@@ -199,10 +230,33 @@ test("agent HTTP transport bounds artifact downloads and checks action origins",
     }
   })
 
-  await t.test("posts only the staged key and metadata and reads a 10 MiB attachment receipt", async () => {
-    const request = new Request(app, { method: "POST", headers: { cookie, origin: app } })
-    const receipt = await runWithRequest({ request }, () => chat.adoptAttachment(sessionId, staged))
-    assert.deepEqual(receipt, adopted)
+  await t.test("uploads 10 MiB directly, authorizes both app actions and retries without a second PUT", async t => {
+    const endpoint = `/chat/${sessionId}/attachments`
+    const appServer = createServer(async (req, res) => {
+      const request = new Request(app, { method: req.method, headers: { cookie, origin: app } })
+      const chunks = []
+      for await (const chunk of req) chunks.push(chunk)
+      const body = JSON.parse(Buffer.concat(chunks).toString())
+      const result = await runWithRequest({ request }, () => {
+        if (req.url === endpoint) {
+          assert.deepEqual(body, metadata)
+          return chat.prepareAttachment(sessionId, body)
+        }
+        assert.equal(req.url, `${endpoint}/${attachmentId}/complete`)
+        assert.deepEqual(body, {})
+        return chat.completeAttachment(sessionId, attachmentId)
+      })
+      res.writeHead(200, { "Cache-Control": "no-store" }).end(JSON.stringify(result))
+    })
+    appServer.listen(0, "127.0.0.1")
+    await once(appServer, "listening")
+    t.after(() => closeServer(appServer))
+    globalThis.location = new URL(`http://127.0.0.1:${appServer.address().port}`)
+    t.after(() => { delete globalThis.location })
+    const file = new File([fileBytes], metadata.filename, { type: metadata.contentType })
+    assert.deepEqual(await uploadAgentAttachment(file, { endpoint, attachmentId }), receipt)
+    assert.deepEqual(await uploadAgentAttachment(file, { endpoint, attachmentId }), receipt)
+    assert.equal(puts, 1)
   })
 
   await t.test("bounds plain and gzip downloads by decoded size, including chunked gzip", async () => {
@@ -247,8 +301,11 @@ test("agent HTTP transport bounds artifact downloads and checks action origins",
         contentType: "text/plain", bytes
       }
     )), TypeError)
-    await assert.rejects(runWithRequest(action(), () => chat.adoptAttachment(redirectId, staged)), TypeError)
-    assert.equal(redirectResponses, 3)
+    await assert.rejects(runWithRequest(action(), () => chat.prepareAttachment(redirectId, metadata)), {
+      name: "TrellisAppApiError", status: 502, body: { error: "invalid_attachment_ticket" }
+    })
+    await assert.rejects(runWithRequest(action(), () => chat.completeAttachment(redirectId, attachmentId)), TypeError)
+    assert.equal(redirectResponses, 4)
     assert.equal(redirectTargetRequests, 0)
   })
 })
