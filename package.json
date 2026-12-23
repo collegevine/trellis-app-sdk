@@ -29,6 +29,10 @@
     "./lambda": {
       "types": "./dist/lambda.d.ts",
       "default": "./dist/lambda.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
     }
   },
   "files": [

@@ -61,7 +61,9 @@ export interface TinybirdResponse<TRow = Record<string, unknown>> {
  *
  * @param pipe - The pipe name to query.
  * @param params - Query parameters; `null`/`undefined` values are omitted.
- * @throws {@link TrellisAppApiError} on any non-2xx response.
+ * @throws {@link TrellisAppApiError} whose `body.error` is one of:
+ * `bad_request` (400, a pipe apps may not query), `tinybird_error` (400,
+ * Tinybird rejected the query; `body.message` holds Tinybird's errors).
  *
  * @example
  * ```ts
