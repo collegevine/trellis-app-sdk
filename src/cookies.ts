@@ -122,6 +122,15 @@ export function clearedCookieHeader(name: string): string {
   return `${fullCookieName(name)}=; ${ATTRIBUTES}; Max-Age=0`
 }
 
+// Middleware and server helpers read the same cookie on one request.
+// Reparse the signed bytes so callers never share a mutable object.
+// Expiry and session eligibility are checked by the caller on every read.
+const verifiedCookies = new WeakMap<Request, Map<string, {
+  key: Buffer
+  raw: string
+  payload: string
+}>>()
+
 /**
  * Read and verify the signed cookie `name` set by {@link signedCookieHeader}.
  * Returns `null` when the cookie is absent, malformed, or its signature does
@@ -145,6 +154,11 @@ export function readSignedCookie<T>(request: Request, name: string): T | null {
   const key = signingKey()
   const raw = readCookie(request, fullName)
   if (!raw) return null
+  const cookies = verifiedCookies.get(request)
+  const cached = cookies?.get(fullName)
+  if (cached?.raw === raw && timingSafeEqual(cached.key, key)) {
+    return JSON.parse(cached.payload) as T
+  }
   try {
     const envelope: unknown = JSON.parse(Buffer.from(raw, "base64url").toString("utf8"))
     if (typeof envelope !== "object" || envelope === null) return null
@@ -156,7 +170,11 @@ export function readSignedCookie<T>(request: Request, name: string): T | null {
     if (given.length !== SIGNATURE_BYTES) return null
     if (!timingSafeEqual(given, sign(key, fullName, payload))) return null
 
-    return JSON.parse(payload) as T
+    const value = JSON.parse(payload) as T
+    const entry = { key, raw, payload }
+    if (cookies) cookies.set(fullName, entry)
+    else verifiedCookies.set(request, new Map([[fullName, entry]]))
+    return value
   } catch {
     return null
   }

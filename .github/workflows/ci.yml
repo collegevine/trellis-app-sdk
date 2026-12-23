@@ -21,3 +21,7 @@ jobs:
       - run: npm run typecheck
 
       - run: npm test
+
+      # Vitest runs against src/. This suite imports the dist/ build from npm ci.
+      - name: Test the packaged SDK over local HTTP
+        run: node --test e2e/agent-http-loopback.test.mjs

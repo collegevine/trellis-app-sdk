@@ -1,8 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { createHmac } from "node:crypto"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { runWithRequest } from "../context.js"
 import { signedCookieHeader } from "../cookies.js"
 import { SESSION_COOKIE, type SessionCookie } from "./cookies.js"
 import { getTrellisUser } from "./server.js"
+
+vi.mock("node:crypto", { spy: true })
 
 function requestWithCookie(cookie: string | null): Request {
   const headers = new Headers()
@@ -28,7 +31,10 @@ const frodo: SessionCookie = {
 
 describe("getTrellisUser", () => {
   beforeEach(() => process.env.TRELLIS_APP_AUTH_MODE = "authenticated")
-  afterEach(() => delete process.env.TRELLIS_APP_AUTH_MODE)
+  afterEach(() => {
+    delete process.env.TRELLIS_APP_AUTH_MODE
+    vi.restoreAllMocks()
+  })
 
   it("returns the user when a live signed session cookie is on the request", () => {
     const user = runWithRequest(
@@ -36,6 +42,22 @@ describe("getTrellisUser", () => {
       () => getTrellisUser()
     )
     expect(user).toEqual(frodo.user)
+  })
+
+  it("verifies a session once per request while checking expiry on every read", () => {
+    const cookie = signedSession(frodo)
+    vi.mocked(createHmac).mockClear()
+    const now = vi.spyOn(Date, "now").mockReturnValue(frodo.expiresAt * 1000 - 1)
+    runWithRequest({ request: requestWithCookie(cookie) }, () => {
+      const user = getTrellisUser()!
+      user.emailHashes.length = 0
+      expect(getTrellisUser()).toEqual(frodo.user)
+      now.mockReturnValue(frodo.expiresAt * 1000)
+      expect(getTrellisUser()).toBeNull()
+    })
+    expect(createHmac).toHaveBeenCalledTimes(1)
+    runWithRequest({ request: requestWithCookie(cookie) }, () => getTrellisUser())
+    expect(createHmac).toHaveBeenCalledTimes(2)
   })
 
   it("returns null in anonymous mode even with a validly signed session", () => {

@@ -57,6 +57,39 @@ export type { ApiCallLog } from "./api-log.js"
 export { getConstituentProperties } from "./constituent-properties.js"
 export type { ConstituentProperties } from "./constituent-properties.js"
 
+export { agent } from "./agents.js"
+export type {
+  AgentArtifactReference,
+  AgentAttachmentReference,
+  AgentClient,
+  AgentConversationEntry,
+  AgentConversationHistory,
+  AgentConversationHistoryOptions,
+  AgentExecution,
+  AgentExecutionReceipt,
+  AgentExecutionResubmission,
+  AgentExecutionStatus,
+  AgentInputKind,
+  AgentInputRequest,
+  AgentInputRequestSummary,
+  AgentInputDecision,
+  AgentInputResponse,
+  AgentInputStatus,
+  AgentPendingInputRequest,
+  AgentQuestion,
+  AgentSession,
+  AgentSessionPage,
+  ListAgentSessionsOptions,
+  PrepareAgentAttachmentInput,
+  AgentToolEffect,
+  AgentToolProgress,
+  AgentWidget,
+  SubmitAgentExecutionInput,
+  UploadAgentAttachmentInput
+} from "./agents.js"
+export type { AgentAttachmentTicket } from "./agent-attachments.js"
+export type { AgentExecutionStreamGrant } from "./agent-stream.js"
+
 export {
   cancelTask,
   createTask,

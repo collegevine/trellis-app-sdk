@@ -1,8 +1,14 @@
+import { MAX_INPUT_ATTACHMENT_BYTES, parseAttachmentTicket } from "./agent-attachments.js"
+import type { AgentAttachmentReference, PrepareAgentAttachmentInput } from "./agents.js"
+import { canonicalUuid } from "./uuid.js"
 import {
   UPLOAD_TICKET_PATH,
   type UploadTicket,
   type UploadTicketRequest
 } from "./user-uploads/protocol.js"
+
+export { AgentExecutionStreamProtocolError, openAgentExecutionStream, readAgentExecutionEvents } from "./agent-stream.js"
+export type { AgentExecutionStreamEvent, AgentExecutionStreamGrant, AgentExecutionStreamOptions } from "./agent-stream.js"
 
 /** Progress of an in-flight {@link uploadFile}, in bytes. */
 export interface UploadProgress {
@@ -77,12 +83,12 @@ export async function uploadFile(
   }
 
   const ticket = (await response.json()) as UploadTicket
-  await put(ticket.url, file, claim.contentType, options)
+  await put(ticket.url, file, { "Content-Type": claim.contentType }, options)
   return { s3Key: ticket.s3Key }
 }
 
 /**
- * Thrown by {@link uploadFile}. `status` is the HTTP status that failed and
+ * Thrown by {@link uploadFile} and {@link uploadAgentAttachment}. `status` is the HTTP status that failed and
  * `body` the parsed error payload, `{ error: "<code>" }`, when the app's
  * server produced one.
  */
@@ -123,14 +129,14 @@ declare const XMLHttpRequest: new () => UploadXhr
 function put(
   url: string,
   file: File,
-  contentType: string,
+  headers: Record<string, string>,
   { onProgress, signal }: UploadOptions
 ): Promise<void> {
   const { promise, resolve, reject } = Promise.withResolvers<void>()
   const xhr = new XMLHttpRequest()
 
   xhr.open("PUT", url)
-  xhr.setRequestHeader("Content-Type", contentType)
+  for (const [name, value] of Object.entries(headers)) xhr.setRequestHeader(name, value)
 
   if (onProgress) {
     xhr.upload.onprogress = (event) =>
@@ -151,8 +157,107 @@ function put(
     reject(new UploadError("Upload failed to reach storage", 0, null))
   xhr.onabort = () => reject(signal?.reason ?? new Error("Upload aborted"))
 
-  signal?.addEventListener("abort", () => xhr.abort(), { once: true })
+  const abort = () => xhr.abort()
+  signal?.throwIfAborted()
+  signal?.addEventListener("abort", abort, { once: true })
   xhr.send(file)
 
-  return promise
+  return promise.finally(() => signal?.removeEventListener("abort", abort))
+}
+
+export interface AgentAttachmentUploadOptions extends UploadOptions {
+  /** Same-origin app route for this chat, e.g. `/chat/${sessionId}/attachments`. */
+  endpoint: string
+  /** Save this UUID before uploading. Reuse it with the same file on retry. */
+  attachmentId: string
+}
+
+/**
+ * Upload a chat attachment from the browser and return its verified reference.
+ * Your app handles POSTs to `endpoint` and `endpoint/{id}/complete` with the
+ * selected agent's prepareAttachment and completeAttachment methods.
+ * The file goes directly to storage. Never persist the signed URL.
+ */
+export async function uploadAgentAttachment(
+  file: File,
+  options: AgentAttachmentUploadOptions
+): Promise<AgentAttachmentReference> {
+  const { endpoint, signal } = options
+  const id = canonicalUuid(options.attachmentId)
+  const route = URL.parse(endpoint, location.origin)
+  if (!id || !route || route.origin !== location.origin || route.username || route.password || route.search || route.hash) {
+    throw new UploadError("Invalid attachment ID or app endpoint", 400, null)
+  }
+  if (!file.name || !file.type || !file.size || file.size > MAX_INPUT_ATTACHMENT_BYTES) {
+    throw new UploadError("A chat attachment requires a filename, media type and 1 byte to 10 MiB", 400, null)
+  }
+
+  signal?.throwIfAborted()
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer()))
+  const input: PrepareAgentAttachmentInput = {
+    attachmentId: id,
+    filename: file.name,
+    contentType: file.type.toLowerCase(),
+    sizeBytes: file.size,
+    sha256: Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("")
+  }
+  const path = route.href.replace(/\/$/, "")
+  const ticket = parseAttachmentTicket(await attachmentAction(path, input, signal), id)
+  if (!ticket) throw new UploadError("Invalid attachment ticket", 502, null)
+  if (!ticket.ready) {
+    const url = new URL(ticket.upload_url)
+    if (url.origin === location.origin || Date.parse(ticket.expires_at) <= Date.now()) {
+      throw new UploadError("Invalid or expired attachment URL", 502, null)
+    }
+    await putAttachment(ticket.upload_url, file, {
+      "Content-Type": input.contentType,
+      "x-amz-checksum-sha256": btoa(String.fromCharCode(...digest)),
+      "If-None-Match": "*"
+    }, options)
+  }
+
+  const result = await attachmentAction(`${path}/${id}/complete`, {}, signal) as AgentAttachmentReference
+  if (result?.id !== id || result.name !== input.filename ||
+      result.size_bytes !== file.size || result.content_type !== input.contentType) {
+    throw new UploadError("Invalid completed attachment", 502, null)
+  }
+  return result
+}
+
+async function attachmentAction(url: string, body: object, signal?: AbortSignal): Promise<unknown> {
+  signal?.throwIfAborted()
+  const response = await fetch(url, {
+    method: "POST", mode: "same-origin", credentials: "same-origin", redirect: "error", cache: "no-store",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body), signal
+  })
+  if (!response.ok) throw new UploadError("Attachment request failed", response.status, null)
+  return response.json().catch(() => null)
+}
+
+async function putAttachment(
+  url: string,
+  file: File,
+  headers: Record<string, string>,
+  options: UploadOptions
+): Promise<void> {
+  let status: number
+  try {
+    if (options.onProgress) {
+      // Cross-origin XHR omits credentials by default and supports upload progress.
+      return await put(url, file, headers, options)
+    }
+    const response = await fetch(url, {
+      method: "PUT", headers, body: file, signal: options.signal,
+      credentials: "omit", redirect: "error", referrerPolicy: "no-referrer"
+    })
+    status = response.status
+  } catch (error) {
+    options.signal?.throwIfAborted()
+    status = error instanceof UploadError ? error.status : 0
+  }
+  // A lost PUT response or a write-once conflict can mean the bytes already
+  // arrived. Only the authenticated completion call can confirm that.
+  if (status === 0 || status === 412 || (status >= 200 && status < 300)) return
+  throw new UploadError("Attachment upload failed", status, null)
 }

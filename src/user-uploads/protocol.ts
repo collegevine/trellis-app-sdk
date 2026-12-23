@@ -20,7 +20,7 @@ export interface UploadTicketRequest {
 
 /**
  * The server's answer: where to PUT the bytes, and the key the app will use to
- * refer to the file afterwards. The URL is single-use and short-lived.
+ * refer to the file afterwards. The URL is short-lived.
  */
 export interface UploadTicket {
   s3Key: string
