@@ -159,9 +159,12 @@ export interface ActionReceipt {
  * not retry submissions. Reuse `idempotencyKey` after a timeout or lost
  * response because the submission may already have occurred.
  *
- * @throws {@link TrellisAppApiError} for API or authentication errors; inspect
- * `status` and `body`. An anonymous deployment throws 403 `forbidden`.
- * Network failures pass through unchanged.
+ * @throws {@link TrellisAppApiError} whose `body.error` is one of:
+ * `bad_request` (400, malformed request), `unauthorized` (401, rejected
+ * token), `forbidden` (403, anonymous deployment), `not_found` (404,
+ * constituent not in the App's school), `actions_error` (400, 403, 404, 409,
+ * or 422; `body.details.code` carries the reason), `actions_unavailable`
+ * (500), `actions_timeout` (504). Network failures pass through unchanged.
  *
  * @example
  * ```ts

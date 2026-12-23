@@ -26,3 +26,8 @@ export function getAppConfig(): Promise<Record<string, string>> {
   })
   return configValues
 }
+
+// This is a hook for testing. Erase the cached config values between tests.
+export function forgetAppConfig(): void {
+  configValues = undefined
+}

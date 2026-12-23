@@ -633,6 +633,51 @@ reached the SDK, so seeing this error usually means the middleware was
 not mounted or the page was reached through some path the matcher
 excludes.
 
+## Testing an app
+
+`@collegevine/trellis-app-sdk/testing` fakes the Trellis App API for an app's
+tests. It answers the HTTP requests the SDK makes, so the app's calls run
+through the real SDK code, and it records each call.
+
+```ts
+import { afterEach, beforeEach, expect, it } from "vitest"
+import { failure, fakeTrellisApi, type FakeTrellisApi } from "@collegevine/trellis-app-sdk/testing"
+
+let trellis: FakeTrellisApi
+beforeEach(() => {
+  trellis = fakeTrellisApi()
+})
+afterEach(() => trellis.uninstall())
+
+it("summarizes the student", async () => {
+  trellis.respond("runLlmInference", { text: "Frodo carries the Ring." })
+  trellis.respond("querySlate", failure("slate_timeout"))
+
+  const data = await trellis.runAs({ subjectType: "school_user" }, () => loader(args))
+
+  expect(data.summary).toBe("Frodo carries the Ring.")
+  expect(trellis.calls("runLlmInference")[0]?.messages).toHaveLength(2)
+})
+```
+
+- `fakeTrellisApi()` replaces the global `fetch` for the fake API's URL and
+  sets the environment the SDK reads. `uninstall()` puts both back. One fake
+  can be installed at a time.
+- `respond(name, response)` sets how the fake answers the SDK function `name`:
+  with what the function resolves to, with `failure(code)`, or with a function
+  that is given each call. A call with no response throws an error naming the
+  function. `failure` takes only the codes that function documents, and sends
+  the status documented for the code.
+- `calls(name)` lists the calls to `name`, recorded as the arguments the app
+  passed.
+- `runAs(user, fn)` runs `fn` with a signed-in HQ user, school user, or
+  constituent in an authenticated deployment, and `runAnonymously(fn)` in an
+  anonymous deployment.
+
+The API reference documents how each function's calls are recorded. The fake
+covers the Trellis App API only, not `appDatabase` or the browser's
+`uploadFile`.
+
 ## Development
 
 ```bash
