@@ -603,8 +603,9 @@ The pool is created lazily on first use and reused across invocations.
 Use it directly for queries, for transactions via
 `appDatabase().connect()`, or as the driver for an ORM (Drizzle,
 Kysely, and the like). The connection's `search_path` is pinned to the
-app's own schema, so unqualified table names resolve there; you create
-and migrate your own tables.
+app's own schema, so unqualified table names resolve there. Declare the
+tables in `structure.sql` at the package root; the deploy pipeline
+applies it to the schema before the new version serves requests.
 
 Only database-enabled apps get a `DATABASE_URL`; calling
 `appDatabase()` without one throws. Request a database at deploy time
@@ -675,8 +676,53 @@ it("summarizes the student", async () => {
   anonymous deployment.
 
 The API reference documents how each function's calls are recorded. The fake
-covers the Trellis App API only, not `appDatabase` or the browser's
-`uploadFile`.
+covers the Trellis App API only, not the browser's `uploadFile`. For
+`appDatabase`, start a test database.
+
+### Test database
+
+`startTestDatabase()` starts a Postgres server for a test file, with the tables
+from the app's `structure.sql`, and sets `DATABASE_URL`, so `appDatabase()`
+runs the app's queries against it. Postgres comes from the `embedded-postgres`
+package, which the app adds to its devDependencies. Version 17 of the package
+runs Postgres 17, the version Trellis runs:
+
+```bash
+npm install --save-dev embedded-postgres@17.12.0-beta.19
+```
+
+```ts
+import { afterAll, beforeAll, beforeEach, expect, it } from "vitest"
+import { appDatabase } from "@collegevine/trellis-app-sdk"
+import { startTestDatabase, type TestDatabase } from "@collegevine/trellis-app-sdk/testing"
+
+let db: TestDatabase
+beforeAll(async () => {
+  db = await startTestDatabase()
+})
+afterAll(() => db?.stop())
+beforeEach(() => db.reset())
+
+it("saves the note", async () => {
+  await action(args)
+
+  const { rows } = await appDatabase().query("SELECT title FROM notes")
+  expect(rows).toEqual([{ title: "Don't panic" }])
+})
+```
+
+- Each test file starts its own server, so tests can run in parallel. Starting a
+  mock database takes about a second. Calling `stop()` closes all connections,
+  stops the server, and deletes its files.
+- A file's tests share its database. `reset()` empties every table and restarts
+  every sequence.
+- `appDatabase()` connects with the app's production privileges: it reads and
+  writes rows, but can't create, alter, or drop tables. The database is UTF-8
+  and sorts text in English order, as in production.
+- Postgres refuses to run as root. As root, as in CodeBuild, it runs as the
+  `postgres` user, which it adds to the system if there isn't one. That user
+  reads Postgres from the app's `node_modules`, so the app can't be in a
+  directory that only root can open, such as `/root`.
 
 ## Development
 

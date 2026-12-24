@@ -71,7 +71,9 @@ let pool: Pool | undefined
  * Only available to apps deployed with `database_enabled`; otherwise the first
  * call throws because `DATABASE_URL` is unset. Declare the schema in a
  * `structure.sql` file at the package root; the deploy pipeline reconciles it
- * before the app serves its first request.
+ * before the app serves its first request. In the app's tests,
+ * `startTestDatabase` from the `/testing` subpath starts a Postgres with that
+ * schema and points `appDatabase()` at it.
  *
  * Every query it runs emits a `debug`-level `DB query` log line carrying the
  * SQL, its parameters, and the returned row count and ids; see {@link DbQueryLog}
@@ -92,16 +94,25 @@ export function appDatabase(): Pool {
 
 function createPool(): Pool {
   const conn = parseDatabaseUrl(readEnv(ENV_DATABASE_URL))
-  const region = readEnv(ENV_AWS_REGION)
   const pool = new Pool({
     host: conn.host,
     port: conn.port,
     user: conn.user,
     database: conn.database,
     ssl: conn.ssl,
-    // pg calls this for each new physical connection, so every connection gets
-    // a fresh, unexpired token.
-    password: () => databaseAuthToken({ conn, region })
+    // pg calls this when the server asks a new physical connection for a
+    // password, so every connection gets a fresh, unexpired token. The mock
+    // database never asks, so tests run without AWS settings.
+    password: () => databaseAuthToken({ conn, region: readEnv(ENV_AWS_REGION) })
   })
   return instrumentQueryLogging(pool)
+}
+
+// Ends the pool, so the next `appDatabase()` call creates a fresh pool from the
+// current `DATABASE_URL`. This function is called by the mock database when it
+// stops.
+export async function closeAppDatabase(): Promise<void> {
+  const ending = pool
+  pool = undefined
+  await ending?.end()
 }
