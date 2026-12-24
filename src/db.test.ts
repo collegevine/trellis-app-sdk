@@ -93,11 +93,14 @@ describe("appDatabase", () => {
     expect(PoolMock).not.toHaveBeenCalled()
   })
 
-  it("throws when AWS_REGION is missing", async () => {
+  it("reads AWS_REGION only when a connection needs a token", async () => {
     process.env.DATABASE_URL = DATABASE_URL
     const { appDatabase } = await loadDb()
 
-    expect(() => appDatabase()).toThrow(/AWS_REGION/)
+    appDatabase()
+
+    const config = PoolMock.mock.calls[0]![0]
+    expect(() => config.password()).toThrow(/AWS_REGION/)
   })
 
   it("creates the pool once and reuses it across calls", async () => {

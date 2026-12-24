@@ -21,6 +21,7 @@ import {
   ENV_TRELLIS_APP_API_SECRET,
   type AuthMode
 } from "./env.js"
+import { setEnv } from "./testing/env.js"
 import type { FakeOperation, OperationSpec } from "./testing/http.js"
 import {
   findOperation,
@@ -32,6 +33,7 @@ import {
 export type { FakeOperation } from "./testing/http.js"
 export type { MissionErrorCode } from "./testing/missions.js"
 export type { FakeOperationName, FakeOperations } from "./testing/operations.js"
+export { startTestDatabase, type TestDatabase } from "./testing/test-database.js"
 
 // The `.invalid` TLD is explicitly defined as nonexistent in RFC 6761. We
 // define the URL this way so that, even if it does somehow come to the real
@@ -205,8 +207,8 @@ let installed: FakeTrellisApi | undefined
  * the app runs as an anonymous deployment outside request context, so
  * `getTrellisUser` will throw.
  *
- * Only the Trellis App API is faked. `appDatabase` and `client/uploadFile` are
- * not.
+ * Only the Trellis App API is faked. `client/uploadFile` is not. For a mock
+ * database, use {@link startTestDatabase}.
  *
  * @example
  * ```ts
@@ -446,19 +448,6 @@ function runInDeployment<T>(mode: AuthMode, request: Request, fn: () => T): T {
   if (result instanceof Promise) return result.finally(restore) as T
   restore()
   return result
-}
-
-// Sets environment variables, and returns a function that restores previous
-// values.
-function setEnv(values: Record<string, string>): () => void {
-  const previous = Object.keys(values).map((name) => [name, process.env[name]] as const)
-  Object.assign(process.env, values)
-  return () => {
-    for (const [name, value] of previous) {
-      if (value === undefined) delete process.env[name]
-      else process.env[name] = value
-    }
-  }
 }
 
 // The email digest for `TrellisUser.emailHashes`.
