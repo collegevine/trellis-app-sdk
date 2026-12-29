@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { SESSION_COOKIE } from "./auth/cookies.js"
+import { SESSION_COOKIE, type SessionCookie } from "./auth/cookies.js"
 import { signedCookieHeader } from "./cookies.js"
-import type { TrellisUser } from "./auth/server.js"
 import { runWithRequest } from "./context.js"
 import { Logger } from "./logging.js"
 import { logRequestEnd, logRequestStart } from "./request-log.js"
@@ -22,16 +21,17 @@ describe("request logging", () => {
     vi.restoreAllMocks()
   })
 
-  const leia: TrellisUser = {
+  const leia: SessionCookie["user"] = {
     name: "Leia Organa",
     emailHashes: ["a1b2c3", "d4e5f6"],
     subjectType: "school_user"
   }
 
-  function signedInCookie(user: TrellisUser): string {
-    const session = {
+  function signedInCookie(user: SessionCookie["user"]): string {
+    const session: SessionCookie = {
       accessToken: "tau_secret",
       expiresAt: Math.floor(Date.now() / 1000) + 3600,
+      signedInAt: Date.now(),
       user
     }
     return signedCookieHeader({ name: SESSION_COOKIE, value: session, maxAgeSeconds: 3600 }).split(";")[0]!

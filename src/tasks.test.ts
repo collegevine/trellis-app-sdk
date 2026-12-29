@@ -342,6 +342,7 @@ function withSession<T>(subjectType: SubjectType, fn: () => T): T {
   const session: SessionCookie = {
     accessToken: ACCESS_TOKEN,
     expiresAt: Math.floor(Date.now() / 1000) + 3600,
+    signedInAt: Date.now(),
     user: { name: "Test operator", emailHashes: [], subjectType }
   }
   const request = new Request("https://app.example.com/", {

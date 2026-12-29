@@ -117,6 +117,7 @@ function asStaff(fn, overrides = {}) {
   const session = {
     accessToken: token,
     expiresAt: Math.floor(Date.now() / 1000) + 300,
+    signedInAt: Date.now(),
     user: { name: "SDK e2e operator", emailHashes: [], subjectType: "school_user" }
   }
   const request = new Request("http://localhost/", {

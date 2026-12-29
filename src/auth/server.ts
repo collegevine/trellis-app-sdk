@@ -16,8 +16,11 @@ export type { SubjectType, TrellisUser } from "./cookies.js"
  * addresses, each lowercased and whitespace-stripped before hashing. Use them
  * as an opaque per-user identifier, or to recognize "special" users by
  * comparing against digests you compute the same way at build time. A platform
- * user has one; a constituent may have several. See {@link TrellisUser}.
+ * user has one; a constituent may have several. Its `signedInAt` field tells
+ * the app how old the session is. See {@link TrellisUser}.
  */
 export function getTrellisUser(): TrellisUser | null {
-  return readSession(currentRequest())?.user ?? null
+  const session = readSession(currentRequest())
+  if (!session) return null
+  return { ...session.user, signedInAt: new Date(session.signedInAt) }
 }

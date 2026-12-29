@@ -57,6 +57,7 @@ function readSetCookie<T>(setCookie: string, name: string): T | null {
 const luke: SessionCookie = {
   accessToken: "tau_use-the-force",
   expiresAt: Math.floor(Date.now() / 1000) + 3600,
+  signedInAt: Date.now(),
   user: { name: "Luke Skywalker", emailHashes: [], subjectType: "school_user" }
 }
 
@@ -131,6 +132,20 @@ describe("withAuth in authenticated mode", () => {
       expect(response.status).toBe(302)
       expect(response.headers.get("Location")).toMatch(/^https:\/\/collegevine\.com\/oauth\/authorize/)
     }
+    expect(spy).not.toHaveBeenCalled()
+  })
+
+  it("sends a session without a sign-in time back through sign-in flow", async () => {
+    const { handler, spy } = freshHandler()
+    const guarded = withAuth(handler)
+    const withoutSignInTime = { accessToken: luke.accessToken, expiresAt: luke.expiresAt, user: luke.user }
+
+    const response = await guarded(
+      request("/dashboard", { cookies: [signedPair(SESSION_COOKIE, withoutSignInTime)] })
+    )
+
+    expect(response.status).toBe(302)
+    expect(response.headers.get("Location")).toMatch(/^https:\/\/collegevine\.com\/oauth\/authorize/)
     expect(spy).not.toHaveBeenCalled()
   })
 
@@ -230,6 +245,7 @@ describe("withAuth in authenticated mode", () => {
     )
     vi.stubGlobal("fetch", fetchSpy)
 
+    const exchangeStartedAt = Date.now()
     const response = await guarded(
       request(`${CALLBACK_PATH}?code=one-time-code&state=round-trip-state`, {
         cookies: [stateCookie("round-trip-state")]
@@ -267,6 +283,8 @@ describe("withAuth in authenticated mode", () => {
       ],
       subjectType: "constituent"
     })
+    expect(sessionPayload.signedInAt).toBeGreaterThanOrEqual(exchangeStartedAt)
+    expect(sessionPayload.signedInAt).toBeLessThanOrEqual(Date.now())
 
     expect(cookies[1]).toMatch(/^__Host-Http-App-[^=]+-trellis_auth_state=;.*Max-Age=0/)
   })

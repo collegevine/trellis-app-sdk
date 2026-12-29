@@ -95,9 +95,10 @@
 //          "access token" (prefix tau_, 14-day TTL) along with the user's
 //          display name.
 //
-// 5.  We store the access token + expiry + user in a signed "session cookie".
-//     The state cookie is cleared. We redirect the browser back to the original
-//     path stashed in the state cookie at step 2.
+// 5.  We store the access token, its expiry, the user, and the time of sign-in
+//     in a signed "session cookie". The state cookie is cleared. We redirect
+//     the browser back to the original path stashed in the state cookie at
+//     step 2.
 //
 // 6.  The user re-opens /dashboard. This time the middleware sees a valid
 //     session cookie (correctly signed and unexpired) and lets the request
@@ -346,6 +347,7 @@ async function exchangeCode(params: {
   return {
     accessToken: data.access_token,
     expiresAt: Math.floor(expiresAtMs / 1000),
+    signedInAt: Date.now(),
     user: userFromWire(data.user)
   }
 }

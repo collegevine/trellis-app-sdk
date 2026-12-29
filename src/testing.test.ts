@@ -158,8 +158,28 @@ describe("runAs", () => {
     expect(user).toEqual({
       name: "Hermione Granger",
       emailHashes: [createHash("sha256").update("hermione@hogwarts.example").digest("hex")],
-      subjectType
+      subjectType,
+      signedInAt: expect.any(Date)
     })
+  })
+
+  it("sign-in time is as explicitly specified, falling back to when runAs is called", () => {
+    const calledAt = Date.now()
+    const signedInNow = trellis.runAs(SCHOOL_USER, () => getTrellisUser()?.signedInAt.getTime())
+    expect(signedInNow).toBeGreaterThanOrEqual(calledAt)
+    expect(signedInNow).toBeLessThanOrEqual(Date.now())
+
+    const twentyMinutesAgo = new Date(Date.now() - 20 * 60 * 1000)
+    const signedInEarlier = trellis.runAs({ ...SCHOOL_USER, signedInAt: twentyMinutesAgo }, () =>
+      getTrellisUser()?.signedInAt
+    )
+    expect(signedInEarlier).toEqual(twentyMinutesAgo)
+  })
+
+  it("leaves nobody signed in when the sign-in was longer ago than a session lasts", () => {
+    const fifteenDaysAgo = new Date(Date.now() - 15 * 24 * 60 * 60 * 1000)
+
+    expect(trellis.runAs({ ...SCHOOL_USER, signedInAt: fifteenDaysAgo }, () => getTrellisUser())).toBeNull()
   })
 
   it("runs SDK calls in an authenticated deployment, and an anonymous one again after", async () => {
