@@ -59,6 +59,14 @@ export interface FakeUser {
    * `emailHashes`, computed the way the platform computes them.
    */
   emails?: string[]
+
+  /**
+   * Time when the user signed in. When not specified, defaults to the time
+   * `runAs` is called. A session lasts 14 days (like a real one), so if this
+   * parameter is more than 14 days in the past, `getTrellisUser()` will return
+   * `null`, like the session expired.
+   */
+  signedInAt?: Date
 }
 
 /** A failed response, made by {@link failure}. */
@@ -372,9 +380,11 @@ async function answer(
 
 // A request with auth cookie.
 function signedInRequest(user: FakeUser): Request {
+  const signedInAt = (user.signedInAt ?? new Date()).getTime()
   const session: SessionCookie = {
     accessToken: FAKE_ACCESS_TOKEN,
-    expiresAt: Math.floor(Date.now() / 1000) + SESSION_MAX_AGE_SECONDS,
+    expiresAt: Math.floor(signedInAt / 1000) + SESSION_MAX_AGE_SECONDS,
+    signedInAt,
     user: {
       name: user.name ?? null,
       emailHashes: (user.emails ?? []).map(emailHash),

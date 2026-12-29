@@ -36,6 +36,18 @@ export interface TrellisUser {
    * constituent. `null` when the platform did not report one.
    */
   subjectType: SubjectType | null
+
+  /**
+   * The time when the user signed in to this app. The sign-in flow goes through
+   * the CollegeVine platform, so there are two different times at play here:
+   * (1) when the user signed in to CollegeVine, and (2) when the user signed in
+   * to this app. This field contains the latter, not the former. If your app
+   * needs a "fresh" sign-in (e.g. to protect from stale sessions left open on
+   * communal computers), send the user to `/api/trellis-auth/login?next=<path>`
+   * - this will start a new sign-in flow, resulting in a new sign-in session,
+   * then redirect back to `<path>`.
+   */
+  signedInAt: Date
 }
 
 // The `user` object as it arrives from Rails' token endpoint: snake_case, to
@@ -48,7 +60,7 @@ export interface WireTrellisUser {
   subject_type?: SubjectType | null
 }
 
-export function userFromWire(wire: WireTrellisUser): TrellisUser {
+export function userFromWire(wire: WireTrellisUser): Omit<TrellisUser, "signedInAt"> {
   return {
     name: wire.name ?? null,
     emailHashes: wire.email_hashes ?? [],
@@ -60,11 +72,14 @@ export function userFromWire(wire: WireTrellisUser): TrellisUser {
 // SDK forwards to the API on every server-side call. expiresAt is
 // Unix epoch seconds; we only use it to decide locally when to send
 // the user back through the auth flow before the API would 401
-// anyway.
+// anyway. `signedInAt` is Unix epoch milliseconds, the time the SDK
+// received the access token, which getTrellisUser() returns as the
+// user's `signedInAt`.
 export interface SessionCookie {
   accessToken: string
   expiresAt: number
-  user: TrellisUser
+  signedInAt: number
+  user: Omit<TrellisUser, "signedInAt">
 }
 
 // Stored in STATE_COOKIE during the OAuth redirect round-trip. Lives just long
@@ -81,6 +96,12 @@ export interface StateCookie {
 export function isSessionLive(session: SessionCookie | null): boolean {
   if (!session) return false
   if (!Number.isFinite(session.expiresAt)) return false
+
+  // If we don't have a sign-in time (which may happen for legacy sessions), we
+  // reject the cookie. This will send the user through sign-in flow again,
+  // resulting in a new cookie with the time included.
+  if (!Number.isFinite(session.signedInAt)) return false
+
   return session.expiresAt * 1000 > Date.now()
 }
 

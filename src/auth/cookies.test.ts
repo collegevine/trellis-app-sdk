@@ -33,6 +33,7 @@ describe("isSessionLive", () => {
   const baseSession: SessionCookie = {
     accessToken: "tau_test",
     expiresAt: Math.floor(Date.now() / 1000) + 60,
+    signedInAt: Date.now(),
     user: { name: null, emailHashes: [], subjectType: null }
   }
 

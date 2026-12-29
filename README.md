@@ -112,13 +112,13 @@ export default async function Page() {
 }
 ```
 
-The user shape is `{ name: string | null }`. The SDK deliberately does
-not surface user id or email to the deployed app; the API call itself
-is already scoped to the signed-in user on the server side, so the
-app does not need to identify them. `getTrellisUser()` returns `null`
-when there is no live, correctly signed session, and always in
-anonymous mode; in authenticated mode the middleware will have
-redirected before the page renders.
+The user has a `name`, `emailHashes`, a `subjectType`, and `signedInAt`, (see
+`TrellisUser` in the API reference). The SDK deliberately does not surface user
+id or email to the deployed app; the API call itself is already scoped to the
+signed-in user on the server side, so the app does not need to identify them.
+`getTrellisUser()` returns `null` when there is no live, correctly signed
+session, and always in anonymous mode; in authenticated mode the middleware will
+have redirected before the page renders.
 
 A "Sign out" link is just a link to `/api/trellis-auth/logout`.
 
@@ -673,7 +673,9 @@ it("summarizes the student", async () => {
   passed.
 - `runAs(user, fn)` runs `fn` with a signed-in HQ user, school user, or
   constituent in an authenticated deployment, and `runAnonymously(fn)` in an
-  anonymous deployment.
+  anonymous deployment. The user signs in when `runAs` is called, unless the
+  test gives an earlier `signedInAt`, such as to test code that requires a
+  recent sign-in.
 
 The API reference documents how each function's calls are recorded. The fake
 covers the Trellis App API only, not the browser's `uploadFile`. For

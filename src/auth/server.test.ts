@@ -17,6 +17,7 @@ function signedSession(session: SessionCookie): string {
 const frodo: SessionCookie = {
   accessToken: "tau_speak-friend",
   expiresAt: Math.floor(Date.now() / 1000) + 3600,
+  signedInAt: Date.now() - 60_000,
   user: {
     name: "Frodo Baggins",
     emailHashes: [
@@ -35,7 +36,7 @@ describe("getTrellisUser", () => {
       { request: requestWithCookie(signedSession(frodo)) },
       () => getTrellisUser()
     )
-    expect(user).toEqual(frodo.user)
+    expect(user).toEqual({ ...frodo.user, signedInAt: new Date(frodo.signedInAt) })
   })
 
   it("returns null in anonymous mode even with a validly signed session", () => {
