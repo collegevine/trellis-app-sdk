@@ -33,9 +33,9 @@ export interface TrellisUser {
 
   /**
    * Whether the signed-in subject is an HQ user, a school user, or a
-   * constituent. `null` when the platform did not report one.
+   * constituent.
    */
-  subjectType: SubjectType | null
+  subjectType: SubjectType
 
   /**
    * The time when the user signed in to this app. The sign-in flow goes through
@@ -57,14 +57,14 @@ export interface TrellisUser {
 export interface WireTrellisUser {
   name: string | null
   email_hashes?: string[]
-  subject_type?: SubjectType | null
+  subject_type: SubjectType
 }
 
 export function userFromWire(wire: WireTrellisUser): Omit<TrellisUser, "signedInAt"> {
   return {
     name: wire.name ?? null,
     emailHashes: wire.email_hashes ?? [],
-    subjectType: wire.subject_type ?? null
+    subjectType: wire.subject_type
   }
 }
 

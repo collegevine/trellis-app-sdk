@@ -30,11 +30,12 @@ export interface RequestStartLog extends AppLogLine {
   /**
    * The signed-in user's identity, present only on an authenticated request. The
    * SDK never logs a plaintext email, so the user is identified by subject type,
-   * display name, and hashed emails; each field is omitted when absent.
+   * display name, and hashed emails; the name and the hashed emails are omitted
+   * when absent.
    */
   user?: {
     /** Type of the user. */
-    type?: SubjectType
+    type: SubjectType
 
     /** The user's display name. */
     name?: string
@@ -101,14 +102,15 @@ function clientIpField(request: Request): Pick<RequestStartLog, "clientIp"> {
 
 // The SDK never carries a plaintext email; it identifies the signed-in user by
 // subject type, display name, and hashed email, grouped under a `user` object.
-// Each field is omitted when absent, and the whole object is omitted when none
-// are present, so an anonymous-mode request logs no user fields at all.
+// A request without a signed-in user, such as every anonymous-mode request,
+// logs no user fields at all.
 function userFields(user: TrellisUser | null): Pick<RequestStartLog, "user"> {
   if (!user) return {}
-  const fields = {
-    ...(user.subjectType ? { type: user.subjectType } : {}),
-    ...(user.name ? { name: user.name } : {}),
-    ...(user.emailHashes.length > 0 ? { emailHashes: user.emailHashes } : {})
+  return {
+    user: {
+      type: user.subjectType,
+      ...(user.name ? { name: user.name } : {}),
+      ...(user.emailHashes.length > 0 ? { emailHashes: user.emailHashes } : {})
+    }
   }
-  return Object.keys(fields).length > 0 ? { user: fields } : {}
 }
