@@ -20,11 +20,11 @@ describe("userFromWire", () => {
     })
   })
 
-  it("defaults emailHashes to [] and subjectType to null when the wire omits them", () => {
-    expect(userFromWire({ name: "Chewbacca" })).toEqual({
+  it("defaults emailHashes to [] when the wire omits them", () => {
+    expect(userFromWire({ name: "Chewbacca", subject_type: "constituent" })).toEqual({
       name: "Chewbacca",
       emailHashes: [],
-      subjectType: null
+      subjectType: "constituent"
     })
   })
 })
@@ -34,7 +34,7 @@ describe("isSessionLive", () => {
     accessToken: "tau_test",
     expiresAt: Math.floor(Date.now() / 1000) + 60,
     signedInAt: Date.now(),
-    user: { name: null, emailHashes: [], subjectType: null }
+    user: { name: null, emailHashes: [], subjectType: "school_user" }
   }
 
   it("is false when given null", () => {

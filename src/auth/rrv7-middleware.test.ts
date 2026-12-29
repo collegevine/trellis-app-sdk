@@ -289,6 +289,38 @@ describe("withAuth in authenticated mode", () => {
     expect(cookies[1]).toMatch(/^__Host-Http-App-[^=]+-trellis_auth_state=;.*Max-Age=0/)
   })
 
+  it("callback treats a token response without a subject type as malformed", async () => {
+    const { handler } = freshHandler()
+    const guarded = withAuth(handler)
+
+    for (const user of [{ name: "Han Solo" }, { name: "Han Solo", subject_type: null }]) {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(
+          async () =>
+            new Response(
+              JSON.stringify({
+                data: {
+                  access_token: "tau_kessel-run",
+                  expires_at: new Date(Date.now() + 3600 * 1000).toISOString(),
+                  user
+                }
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } }
+            )
+        )
+      )
+
+      const response = await guarded(
+        request(`${CALLBACK_PATH}?code=c&state=s`, { cookies: [stateCookie("s")] })
+      )
+
+      expect(response.status).toBe(502)
+      expect(await response.text()).toBe("token_exchange_malformed")
+      expect(response.headers.getSetCookie()).toEqual([])
+    }
+  })
+
   it("callback surfaces a token-exchange failure as an error response", async () => {
     const { handler } = freshHandler()
     const guarded = withAuth(handler)

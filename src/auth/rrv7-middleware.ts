@@ -335,7 +335,7 @@ async function exchangeCode(params: {
     }
   }
   const data = body.data
-  if (!data?.access_token || !data?.expires_at || !data?.user) {
+  if (!data?.access_token || !data?.expires_at || !data?.user?.subject_type) {
     return { error: "token_exchange_malformed", status: 502 }
   }
 
