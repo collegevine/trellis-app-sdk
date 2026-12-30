@@ -93,10 +93,12 @@ export {
   launchWorkflowMission,
   listMissions,
   pauseWorkflowMission,
+  updateDraftWorkflowMission,
   updateTaskMission,
   updateWorkflowMission
 } from "./missions.js"
 export type {
+  BrandingPhoto,
   CreateTaskMissionInput,
   CreateWorkflowMissionInput,
   GoalFilter,
@@ -104,6 +106,8 @@ export type {
   ListMissionsOptions,
   MissionChange,
   MissionChannel,
+  MissionEmailDesign,
+  MissionHeaderImage,
   MissionKind,
   MissionLaunch,
   MissionLaunchCheck,

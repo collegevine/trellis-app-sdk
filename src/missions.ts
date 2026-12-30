@@ -20,6 +20,9 @@ export type MissionState =
   | "approval_pending"
   | "approval_denied"
 
+/** How a mission's emails look: `styled` uses the school's branding, and `unstyled` is plain text. */
+export type MissionEmailDesign = "styled" | "unstyled"
+
 /** A mission goal condition, as sent. */
 export interface GoalFilterInput {
   type: "string_match" | "contains_match" | "null_match"
@@ -60,6 +63,17 @@ export interface WorkflowMissionFields {
   ctaUrl?: string
   /** Email and phone only. */
   ctaText?: string
+  /**
+   * Email and phone only. `styled` needs the school's branding, which
+   * `email_design.styled_available` in {@link getMissionOptions} reports.
+   */
+  emailDesign?: MissionEmailDesign
+  /**
+   * Email and phone only, for a styled email: the photos its emails may head
+   * with, each email using one. Ids from `email_design.header_images` in
+   * {@link getMissionOptions}. Replaces the whole selection.
+   */
+  headerImageIds?: (number | string)[]
 }
 
 /** Arguments to {@link createWorkflowMission}. */
@@ -118,6 +132,16 @@ export interface NamedRef {
   name: string
 }
 
+/** A photo a styled mission's emails head with. */
+export interface MissionHeaderImage {
+  /**
+   * This id may be `null` for an image that has been removed from school assets
+   * after the mission was configured.
+   */
+  id: number | null
+  url: string
+}
+
 export interface WorkflowMissionDetail extends MissionSummary {
   kind: "workflow"
   instructions: string | null
@@ -130,6 +154,10 @@ export interface WorkflowMissionDetail extends MissionSummary {
   min_days_apart: number | null
   cta_url?: string | null
   cta_text?: string | null
+  /** Email and phone only. `null` when the mission sends no email. */
+  email_design?: MissionEmailDesign | null
+  /** Email and phone only. `null` unless the mission's emails are styled. */
+  header_images?: MissionHeaderImage[] | null
 }
 
 export interface TaskMissionDetail extends MissionSummary {
@@ -177,9 +205,21 @@ export interface SenderOption {
   answers_replies?: boolean | null
 }
 
+/** One of the school's branding photos, which a styled mission email may head with. */
+export interface BrandingPhoto {
+  id: number
+  url: string
+}
+
 /** Result of {@link getMissionOptions}. */
 export interface MissionOptions {
   senders: Partial<Record<MissionChannel, SenderOption[]>>
+  email_design: {
+    /** `false` when the school has no branding, so emails can only be `unstyled`. */
+    styled_available: boolean
+    /** The ids that `headerImageIds` takes. */
+    header_images: BrandingPhoto[]
+  }
   /** Present only when task missions are enabled. */
   host_agents?: NamedRef[]
 }
@@ -205,7 +245,8 @@ const OPERATION = "Missions"
 // The API's mission errors, for the doc comments below:
 //   403 `forbidden`, `no_school_user`, `launch_denied`, `mission_managed`
 //   409 `not_editable`, `locked_after_launch`, `audience_locked`,
-//       `not_launchable`, `not_pausable`, `not_cancellable`, `not_deletable`
+//       `not_launchable`, `not_pausable`, `not_cancellable`, `not_deletable`,
+//       `not_draft`
 //   422 `validation_error`, `unreadable_goal`, `launch_blocked`,
 //       `missing_sender`, `past_shutoff`, `unsupported_mission`,
 //       `ends_before_steps_finish`
@@ -247,8 +288,8 @@ export async function listMissions(
 }
 
 /**
- * List the senders per channel, and the host agents for task missions, that a
- * new mission may use. Server-only.
+ * List the senders per channel, the email designs and branding photos, and the
+ * host agents for task missions, that a new mission may use. Server-only.
  *
  * @throws {@link TrellisAppApiError} with status 401 or 403.
  */
@@ -327,6 +368,26 @@ export async function updateWorkflowMission(
 ): Promise<WorkflowMissionDetail> {
   requireAuthenticatedMode(OPERATION)
   return request<WorkflowMissionDetail>(workflowPath(id), {
+    method: "PATCH",
+    body: workflowFieldsBody(fields)
+  })
+}
+
+/**
+ * Change a workflow mission while it is a draft. Server-only. Takes the same
+ * fields as {@link updateWorkflowMission}, but the API checks that the mission
+ * is still a draft as it saves, so a launch at the same moment can't turn the
+ * edit into a change to a live mission.
+ *
+ * @throws {@link TrellisAppApiError} with status 401, 403, 404, 409 (`not_draft`
+ * once the mission is no longer a draft), or 422.
+ */
+export async function updateDraftWorkflowMission(
+  id: number,
+  fields: WorkflowMissionFields
+): Promise<WorkflowMissionDetail> {
+  requireAuthenticatedMode(OPERATION)
+  return request<WorkflowMissionDetail>(`${workflowPath(id)}/draft`, {
     method: "PATCH",
     body: workflowFieldsBody(fields)
   })
@@ -459,7 +520,9 @@ function workflowFieldsBody(fields: WorkflowMissionFields): Record<string, unkno
     min_days_apart: fields.minDaysApart,
     ends_at: fields.endsAt,
     cta_url: fields.ctaUrl,
-    cta_text: fields.ctaText
+    cta_text: fields.ctaText,
+    email_design: fields.emailDesign,
+    header_image_ids: fields.headerImageIds
   })
 }
 

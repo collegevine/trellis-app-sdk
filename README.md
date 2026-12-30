@@ -510,11 +510,11 @@ for those.
 
 Missions live in the App agent's product. There are two kinds, and their ids
 are separate sequences. Workflow missions use `getWorkflowMission`,
-`updateWorkflowMission`, `deleteWorkflowMission`, `checkWorkflowMissionLaunch`,
-`launchWorkflowMission` and `pauseWorkflowMission`. Task missions use
-`getTaskMission`, `updateTaskMission`, `checkTaskMissionLaunch`,
-`launchTaskMission` and `cancelTaskMission`. Pick the function by the `kind`
-of a `MissionSummary`.
+`updateWorkflowMission`, `updateDraftWorkflowMission`, `deleteWorkflowMission`,
+`checkWorkflowMissionLaunch`, `launchWorkflowMission`, and
+`pauseWorkflowMission`. Task missions use `getTaskMission`,
+`updateTaskMission`, `checkTaskMissionLaunch`, `launchTaskMission` and
+`cancelTaskMission`. Pick the function by the `kind` of a `MissionSummary`.
 
 The operator needs the `tester` platform role at the school to read missions
 and `user` to change them. Missions must be enabled for the school and the
@@ -554,6 +554,16 @@ if (meta.has_more) { /* fetch page 2 */ }
 `listMissions` returns `has_more` but no total. Multichannel missions are not
 listed, and the per-mission functions reject them with 422
 `unsupported_mission`.
+
+To edit a draft, use `updateDraftWorkflowMission`. It takes the same fields as
+`updateWorkflowMission`, but throws 409 `not_draft` once the mission is no
+longer a draft, so a launch at the same moment can't turn the edit into a
+change to a live mission.
+
+Email and phone missions take `emailDesign`: `styled` uses the school's
+branding, and `unstyled` is plain text. A styled mission also takes
+`headerImageIds`, the photos its emails may head with, from
+`email_design.header_images` in `getMissionOptions()`.
 
 ### Segments
 

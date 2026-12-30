@@ -12,6 +12,7 @@ import {
   launchWorkflowMission,
   listMissions,
   pauseWorkflowMission,
+  updateDraftWorkflowMission,
   updateTaskMission,
   updateWorkflowMission,
   type CreateTaskMissionInput,
@@ -54,6 +55,7 @@ export type MissionErrorCode =
   | "not_pausable"
   | "not_cancellable"
   | "not_deletable"
+  | "not_draft"
   | "validation_error"
   | "unreadable_goal"
   | "launch_blocked"
@@ -76,6 +78,11 @@ export interface MissionOperations {
   createTaskMission: FakeOperation<CreateTaskMissionInput, TaskMissionDetail, MissionErrorCode>
   getWorkflowMission: FakeOperation<{ id: number }, WorkflowMissionDetail, MissionErrorCode>
   updateWorkflowMission: FakeOperation<
+    { id: number; fields: WorkflowMissionFields },
+    WorkflowMissionDetail,
+    MissionErrorCode
+  >
+  updateDraftWorkflowMission: FakeOperation<
     { id: number; fields: WorkflowMissionFields },
     WorkflowMissionDetail,
     MissionErrorCode
@@ -113,6 +120,7 @@ const MISSION_ERRORS: Record<MissionErrorCode, number> = {
   not_pausable: 409,
   not_cancellable: 409,
   not_deletable: 409,
+  not_draft: 409,
   validation_error: 422,
   unreadable_goal: 422,
   launch_blocked: 422,
@@ -179,6 +187,12 @@ export const MISSION_OPERATIONS: OperationSpecs<MissionOperations> = {
   updateWorkflowMission: {
     method: "PATCH",
     path: "missions/:id",
+    decode: (request) => ({ ...missionRef(request), fields: workflowMissionFields(request.body()) }),
+    errors: MISSION_ERRORS
+  },
+  updateDraftWorkflowMission: {
+    method: "PATCH",
+    path: "missions/:id/draft",
     decode: (request) => ({ ...missionRef(request), fields: workflowMissionFields(request.body()) }),
     errors: MISSION_ERRORS
   },
@@ -261,7 +275,9 @@ const WORKFLOW_MISSION: WorkflowMissionDetail = {
   goal_filters_unreadable: false,
   sender_id: 3,
   max_sends: 3,
-  min_days_apart: 2
+  min_days_apart: 2,
+  email_design: "styled",
+  header_images: [{ id: 14, url: "https://images.hogwarts.example/great-hall.jpg" }]
 }
 
 const TASK_MISSION: TaskMissionDetail = {
@@ -298,6 +314,10 @@ export const MISSION_ROUNDTRIP_EXAMPLES: RoundtripExamples<MissionOperations> = 
       expectedApiCall: {},
       apiResponse: {
         senders: { email: [{ id: 3, label: "Admissions" }] },
+        email_design: {
+          styled_available: true,
+          header_images: [{ id: 14, url: "https://images.hogwarts.example/great-hall.jpg" }]
+        },
         host_agents: [{ id: 9, name: "Dobby" }]
       }
     }
@@ -319,7 +339,9 @@ export const MISSION_ROUNDTRIP_EXAMPLES: RoundtripExamples<MissionOperations> = 
           minDaysApart: 2,
           endsAt: "2026-12-15",
           ctaUrl: "https://hogwarts.example/deposit",
-          ctaText: "Pay your deposit"
+          ctaText: "Pay your deposit",
+          emailDesign: "styled",
+          headerImageIds: [14]
         }),
       expectedApiCall: {
         channel: "email",
@@ -335,7 +357,9 @@ export const MISSION_ROUNDTRIP_EXAMPLES: RoundtripExamples<MissionOperations> = 
         minDaysApart: 2,
         endsAt: "2026-12-15",
         ctaUrl: "https://hogwarts.example/deposit",
-        ctaText: "Pay your deposit"
+        ctaText: "Pay your deposit",
+        emailDesign: "styled",
+        headerImageIds: [14]
       },
       apiResponse: WORKFLOW_MISSION
     }
@@ -368,6 +392,13 @@ export const MISSION_ROUNDTRIP_EXAMPLES: RoundtripExamples<MissionOperations> = 
       run: () => updateWorkflowMission(5, { endsAt: null, ctaUrl: "" }),
       expectedApiCall: { id: 5, fields: { endsAt: null, ctaUrl: "" } },
       apiResponse: WORKFLOW_MISSION
+    }
+  ],
+  updateDraftWorkflowMission: [
+    {
+      run: () => updateDraftWorkflowMission(5, { emailDesign: "unstyled" }),
+      expectedApiCall: { id: 5, fields: { emailDesign: "unstyled" } },
+      apiResponse: { ...WORKFLOW_MISSION, email_design: "unstyled", header_images: null }
     }
   ],
   deleteWorkflowMission: [
@@ -423,7 +454,9 @@ function workflowMissionFields(body: WireJson): WorkflowMissionFields {
     minDaysApart: body.min_days_apart,
     endsAt: body.ends_at,
     ctaUrl: body.cta_url,
-    ctaText: body.cta_text
+    ctaText: body.cta_text,
+    emailDesign: body.email_design,
+    headerImageIds: body.header_image_ids
   })
 }
 

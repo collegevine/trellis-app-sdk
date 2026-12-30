@@ -14,6 +14,7 @@ import {
   listMissions,
   pauseWorkflowMission,
   TrellisAppApiError,
+  updateDraftWorkflowMission,
   updateTaskMission,
   updateWorkflowMission
 } from "../src/index.js"
@@ -102,11 +103,15 @@ describe("listMissions", () => {
 })
 
 describe("getMissionOptions", () => {
-  it("GETs the senders and host agents a mission may use", async () => {
+  it("GETs the senders, email design, and host agents a mission may use", async () => {
     const options = {
       senders: {
         email: [{ id: 11, label: "Admissions <admissions@arrakis.edu>", answers_replies: true }],
         sms: [{ id: 12, label: "+1 555 0100", answers_replies: null }]
+      },
+      email_design: {
+        styled_available: true,
+        header_images: [{ id: 21, url: "https://images.arrakis.edu/arrakeen.jpg" }]
       },
       host_agents: [{ id: 42, name: "Recruiter" }]
     }
@@ -142,7 +147,9 @@ describe("createWorkflowMission", () => {
         minDaysApart: 2,
         endsAt: "2026-12-15",
         ctaUrl: "https://arrakis.edu/deposit",
-        ctaText: "Pay deposit"
+        ctaText: "Pay deposit",
+        emailDesign: "styled",
+        headerImageIds: [21]
       })
     )
 
@@ -167,7 +174,9 @@ describe("createWorkflowMission", () => {
       min_days_apart: 2,
       ends_at: "2026-12-15",
       cta_url: "https://arrakis.edu/deposit",
-      cta_text: "Pay deposit"
+      cta_text: "Pay deposit",
+      email_design: "styled",
+      header_image_ids: [21]
     })
   })
 
@@ -214,6 +223,9 @@ describe("request bodies are built from named inputs only", () => {
     await withSession("school_user", () => createWorkflowMission(smuggled))
     await withSession("school_user", () =>
       updateWorkflowMission(MISSION_ID, smuggled as Parameters<typeof updateWorkflowMission>[1])
+    )
+    await withSession("school_user", () =>
+      updateDraftWorkflowMission(MISSION_ID, smuggled as Parameters<typeof updateDraftWorkflowMission>[1])
     )
 
     for (const [, init] of fetchMock.mock.calls) {
@@ -286,15 +298,30 @@ describe("workflow missions", () => {
     expect(JSON.parse(init.body as string)).toEqual({ name: "Renamed", max_sends: 5 })
   })
 
-  it("updateWorkflowMission sends ends_at: null and an empty cta_url to clear them", async () => {
+  it("updateWorkflowMission sends ends_at: null, an empty cta_url, and no header images to clear them", async () => {
     fetchMock.mockResolvedValue(jsonResponse(200, { data: workflowMissionDetail() }))
 
     await withSession("school_user", () =>
-      updateWorkflowMission(MISSION_ID, { endsAt: null, ctaUrl: "" })
+      updateWorkflowMission(MISSION_ID, { endsAt: null, ctaUrl: "", headerImageIds: [] })
     )
 
     const body = JSON.parse(fetchMock.mock.calls[0]![1].body as string)
-    expect(body).toEqual({ ends_at: null, cta_url: "" })
+    expect(body).toEqual({ ends_at: null, cta_url: "", header_image_ids: [] })
+  })
+
+  it("updateDraftWorkflowMission PATCHes /missions/{id}/draft with only the given fields", async () => {
+    const detail = workflowMissionDetail({ email_design: "unstyled", header_images: null })
+    fetchMock.mockResolvedValue(jsonResponse(200, { data: detail }))
+
+    const result = await withSession("school_user", () =>
+      updateDraftWorkflowMission(MISSION_ID, { emailDesign: "unstyled", maxSends: 5 })
+    )
+
+    expect(result).toEqual(detail)
+    const [url, init] = fetchMock.mock.calls[0]!
+    expect(url).toBe(`${BASE_URL}missions/7/draft`)
+    expect(init.method).toBe("PATCH")
+    expect(JSON.parse(init.body as string)).toEqual({ email_design: "unstyled", max_sends: 5 })
   })
 
   it("deleteWorkflowMission DELETEs /missions/{id} and returns the deleted summary", async () => {
@@ -449,6 +476,7 @@ describe("session requirements", () => {
     ],
     ["getWorkflowMission", () => getWorkflowMission(MISSION_ID)],
     ["updateWorkflowMission", () => updateWorkflowMission(MISSION_ID, { name: "n" })],
+    ["updateDraftWorkflowMission", () => updateDraftWorkflowMission(MISSION_ID, { name: "n" })],
     ["deleteWorkflowMission", () => deleteWorkflowMission(MISSION_ID)],
     ["checkWorkflowMissionLaunch", () => checkWorkflowMissionLaunch(MISSION_ID)],
     ["launchWorkflowMission", () => launchWorkflowMission(MISSION_ID)],
@@ -491,6 +519,7 @@ describe("API errors", () => {
   const cases: [number, string, () => Promise<unknown>][] = [
     [403, "forbidden", () => updateWorkflowMission(MISSION_ID, { name: "n" })],
     [409, "not_launchable", () => launchTaskMission(MISSION_ID)],
+    [409, "not_draft", () => updateDraftWorkflowMission(MISSION_ID, { name: "n" })],
     [422, "unsupported_mission", () => getWorkflowMission(MISSION_ID)],
     [503, "blueprint_unavailable", () => launchWorkflowMission(MISSION_ID)]
   ]
