@@ -3,7 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { getTrellisUser } from "./auth/server.js"
 import * as sdk from "./index.js"
 import type { ActionReceipt, CreatedSegment, ExecuteActionRequest, LlmMessage } from "./index.js"
-import { failure, fakeTrellisApi, type FakeOperationName, type FakeTrellisApi } from "./testing.js"
+import {
+  failure,
+  fakeTrellisApi,
+  gatewayFailure,
+  type FakeOperationName,
+  type FakeTrellisApi
+} from "./testing.js"
 import { ROUNDTRIP_EXAMPLES } from "./testing/operations.js"
 
 const SCHOOL_USER = { subjectType: "school_user" } as const
@@ -105,7 +111,7 @@ describe("respond", () => {
   it("refuses a code or status the function does not document", () => {
     // @ts-expect-error ontology_timeout is not one of Slate's error codes
     expect(() => trellis.respond("querySlate", failure("ontology_timeout"))).toThrow(
-      "Invalid failure mock: querySlate does not have a documented error ontology_timeout. Possible errors: slate_sql_error, slate_not_configured, slate_unsupported_cluster, slate_connection_error, slate_timeout."
+      "Invalid failure mock: querySlate does not have a documented error ontology_timeout. Possible errors: unauthorized, internal_error, bad_request, slate_sql_error, forbidden, slate_not_configured, slate_unsupported_cluster, slate_connection_error, service_unavailable, slate_timeout."
     )
     expect(() => trellis.respond("querySlate", failure("slate_timeout", { status: 500 }))).toThrow(
       "Invalid failure mock: querySlate may respond slate_timeout with any of 504, but here you provided 500."
@@ -113,6 +119,33 @@ describe("respond", () => {
     expect(() => trellis.respond("evaluateFunction", failure("functions_error"))).toThrow(
       'Ambiguous failure mock: evaluateFunction may respond functions_error with any of 400, 403, 404, 409, 422, so you have to provide a status with failure("functions_error", { status }).'
     )
+  })
+
+  it("responds to any function with the failures that any call can get", async () => {
+    trellis.respond("getAppConfig", failure("internal_error"))
+
+    await expect(sdk.getAppConfig()).rejects.toMatchObject({ status: 500, body: { error: "internal_error" } })
+  })
+
+  it("responds with gateway failure with the proxy's error page, which has no error code", async () => {
+    trellis.respond("queryTinybirdPipe", gatewayFailure(504))
+
+    const error = await sdk.queryTinybirdPipe("agents__activity").catch((caught: unknown) => caught)
+
+    expect(error).toBeInstanceOf(sdk.TrellisAppApiError)
+    expect(error).toMatchObject({ status: 504, body: expect.stringContaining("<h1>504 Gateway Time-out</h1>") })
+  })
+
+  it("responds 413 only for functions that send a file", async () => {
+    expect(() => trellis.respond("querySlate", gatewayFailure(413))).toThrow(
+      "Invalid failure mock: querySlate sends no file, so the proxy never refuses its request as too large (413)."
+    )
+
+    trellis.respond("writeExport", gatewayFailure(413))
+
+    await expect(sdk.writeExport("/reports/mordor.csv", "one,does,not,simply", "text/csv")).rejects.toMatchObject({
+      status: 413
+    })
   })
 
   it("answers with what a function given the call returns, from one call to the next", async () => {

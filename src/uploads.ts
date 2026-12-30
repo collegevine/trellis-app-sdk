@@ -27,10 +27,18 @@ export interface UploadResult {
  * @param data - The raw file bytes.
  * @param contentType - The file's content type (one of the accepted types).
  * @param filename - The file name; required.
- * @throws {@link TrellisAppApiError} whose `body.error` is one of:
- * `unsupported_file_type` (400), `file_too_large` (400, over 20MB),
- * `invalid_file` (400, empty body), `bad_request` (400, missing filename). At
- * inference time, an unknown id throws `upload_not_found` (400), a malformed
+ * @throws {@link TrellisAppApiError} with status:
+ * - 400 `bad_request`: `filename` is empty.
+ * - 400 `invalid_file`: `data` is empty.
+ * - 400 `unsupported_file_type`: the bytes are not an accepted type.
+ * - 400 `file_too_large`: the file is over 20MB.
+ * - 403 `forbidden`: the signed-in user has no role at the school.
+ * - 413: the file is over 25MB, so the proxy in front of the platform refuses
+ *   it. `body` is the text of an HTML error page.
+ * - 422 `validation_error`: `filename` is only whitespace.
+ * - 503 `service_unavailable`: the platform can't check permissions right now.
+ *
+ * At inference time, an unknown id throws `upload_not_found` (400), a malformed
  * `uploadIds` throws `bad_request` (400), and files over 24MB combined throw
  * `file_too_large` (400).
  *

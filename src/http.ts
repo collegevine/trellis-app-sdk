@@ -14,6 +14,15 @@ import { loggedApiFetch } from "./api-log.js"
  * valid JSON). Inspect `status` and `body` to branch on the specific failure;
  * `body` is the parsed error payload, typically `{ error: "<code>" }`, whose
  * codes are documented per function.
+ *
+ * Besides the failures that each function documents, any call can get:
+ * - 401 `unauthorized`: the signed-in user's token or the app's credentials
+ *   are invalid or expired. The SDK throws a 401 with a `null` body itself
+ *   when there is no live session to call the platform with.
+ * - 500 `internal_error`: the platform failed unexpectedly.
+ * - 502, 503, or 504 from the proxy in front of the platform: the platform is
+ *   down, or takes too long to answer. `body` is then the text of an HTML error
+ *   page, not an object.
  */
 export class TrellisAppApiError extends Error {
   /** HTTP status code of the failed response. */

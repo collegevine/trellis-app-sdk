@@ -64,9 +64,15 @@ export type ExportTarget =
  * @param path - Where to put the file, e.g. `/reports/2026-q3.csv`.
  * @param body - The file's bytes. A string is sent as UTF-8.
  * @param contentType - The content type staff download the file with.
- * @throws {@link TrellisAppApiError} whose `body.error` is one of: `invalid_path` (400),
- * `invalid_expires_at` (400, not after the write, or more than 365 days after
- * it), `file_too_large` (400, over 20MB).
+ * @throws {@link TrellisAppApiError} with status:
+ * - 400 `invalid_path`: `path` is not a valid file path.
+ * - 400 `invalid_expires_at`: not after the write, or more than 365 days after
+ *   it.
+ * - 400 `file_too_large`: the file is over 20MB.
+ * - 403 `forbidden`: the signed-in user has no role at the school.
+ * - 413: the file is over 25MB, so the proxy in front of the platform refuses
+ *   it. `body` is the text of an HTML error page.
+ * - 503 `service_unavailable`: the platform can't check permissions right now.
  *
  * @example
  * ```ts
@@ -99,11 +105,16 @@ export async function writeExport(
  *
  * @param s3Key - The key `uploadFile` returned for the file.
  * @param path - Where to put the file, e.g. `/transcripts/jimmy.pdf`.
- * @throws {@link TrellisAppApiError} whose `body.error` is one of:
- * `file_not_found` (404, the key belongs to another app, or nothing is stored
- * under it), `bad_request` (400, no key supplied),
- * `invalid_path` (400), `invalid_expires_at` (400, not after the write, or more
- * than 365 days after it), `file_too_large` (400, over 5GB).
+ * @throws {@link TrellisAppApiError} with status:
+ * - 400 `bad_request`: no key supplied.
+ * - 400 `invalid_path`: `path` is not a valid file path.
+ * - 400 `invalid_expires_at`: not after the write, or more than 365 days after
+ *   it.
+ * - 400 `file_too_large`: the file is over 5GB.
+ * - 403 `forbidden`: the signed-in user has no role at the school.
+ * - 404 `file_not_found`: the key belongs to another app, or nothing is stored
+ *   under it.
+ * - 503 `service_unavailable`: the platform can't check permissions right now.
  *
  * @example
  * ```ts
@@ -133,9 +144,12 @@ export async function exportUserUpload(
  * @param target - `{ path }` for one file, or `{ prefix }` for a folder, e.g.
  * `{ prefix: "/reports/" }`. The prefix `/` deletes all of the app's exports.
  * `path` and `prefix` cannot be both present.
- * @throws {@link TrellisAppApiError} whose `body.error` is one of:
- * `invalid_path` (400), `invalid_prefix` (400, including one that does not end
- * in `/`).
+ * @throws {@link TrellisAppApiError} with status:
+ * - 400 `invalid_path`: `path` is not a valid file path.
+ * - 400 `invalid_prefix`: `prefix` is not a valid folder, such as one that does
+ *   not end in `/`.
+ * - 403 `forbidden`: the signed-in user has no role at the school.
+ * - 503 `service_unavailable`: the platform can't check permissions right now.
  *
  * @example
  * ```ts
@@ -166,10 +180,14 @@ export async function deleteExports(target: ExportTarget): Promise<number> {
  * `{ prefix: "/reports/" }`. The prefix `/` changes all of the app's exports.
  * `path` and `prefix` cannot be both present.
  * @param expiresAt - New expiration time.
- * @throws {@link TrellisAppApiError} whose `body.error` is one of:
- * `invalid_path` (400), `invalid_prefix` (400, including one that does not end
- * in `/`), `invalid_expires_at` (400, not after the last write of every file,
- * or more than 365 days after it).
+ * @throws {@link TrellisAppApiError} with status:
+ * - 400 `invalid_path`: `path` is not a valid file path.
+ * - 400 `invalid_prefix`: `prefix` is not a valid folder, such as one that does
+ *   not end in `/`.
+ * - 400 `invalid_expires_at`: not after the last write of every file, or more
+ *   than 365 days after it.
+ * - 403 `forbidden`: the signed-in user has no role at the school.
+ * - 503 `service_unavailable`: the platform can't check permissions right now.
  *
  * @example
  * ```ts

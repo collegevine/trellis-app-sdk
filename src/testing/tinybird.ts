@@ -6,7 +6,7 @@ export interface TinybirdOperations {
   queryTinybirdPipe: FakeOperation<
     { pipe: string; params: Record<string, string> },
     TinybirdResponse,
-    "bad_request" | "tinybird_error"
+    "bad_request" | "tinybird_error" | "forbidden" | "not_found" | "service_unavailable"
   >
 }
 
@@ -15,7 +15,7 @@ export const TINYBIRD_OPERATIONS: OperationSpecs<TinybirdOperations> = {
     method: "GET",
     path: "apps-runtime/tinybird/:pipe",
     decode: ({ pathParams, query }) => ({ pipe: pathParams.pipe!, params: query }),
-    errors: { bad_request: 400, tinybird_error: 400 }
+    errors: { bad_request: 400, tinybird_error: 400, forbidden: 403, not_found: 404, service_unavailable: 503 }
   }
 }
 

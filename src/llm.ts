@@ -30,12 +30,17 @@ export interface LlmInferenceResult {
  *
  * @param messages - The conversation. Each `content` must be a non-empty string.
  * @param uploadIds - Ids returned by {@link uploadFile} for multimodal input.
- * @throws {@link TrellisAppApiError} whose `body.error` is one of:
- * `bad_request` (400, empty or malformed `messages`, or malformed
- * `uploadIds`), `input_too_large` (400, combined content over the cap),
- * `upload_not_found` (400, an id that is not one of the deployment's uploads),
- * `file_too_large` (400, combined files over the cap),
- * `llm_rate_limited` (429, provider rate limit), `llm_error` (500).
+ * @throws {@link TrellisAppApiError} with status:
+ * - 400 `bad_request`: `messages` is empty or malformed, or `uploadIds` is
+ *   malformed.
+ * - 400 `input_too_large`: the messages' content adds up to over 100,000
+ *   characters.
+ * - 400 `upload_not_found`: an id is not one of the deployment's uploads.
+ * - 400 `file_too_large`: the files add up to over 24MB.
+ * - 403 `forbidden`: the signed-in user has no role at the school.
+ * - 429 `llm_rate_limited`: the model provider's rate limit.
+ * - 500 `llm_error`: the model failed to answer.
+ * - 503 `service_unavailable`: the platform can't check permissions right now.
  *
  * @example
  * ```ts

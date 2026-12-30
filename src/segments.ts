@@ -43,14 +43,15 @@ const OPERATION = "Segments"
  * @throws {@link TrellisAppApiError} with status:
  * - 400 `bad_request`: `name` is empty, or `emails` is empty or holds more
  *   than 7500 entries.
- * - 401 `unauthorized`.
  * - 403 `forbidden`: not a signed-in operator, below the `user` role, or no
  *   read access to email addresses.
  * - 409 `conflict`: the school already has a segment with this name.
  * - 422 `unprocessable_entity`: some entries are not email addresses and
  *   nothing was saved. `body.details.invalid_emails` holds their `count` and
  *   up to 20 `examples`, trimmed and lowercased.
- * - 503 `service_unavailable`: nothing was saved.
+ * - 422 `validation_error`: `name` is only whitespace.
+ * - 503 `service_unavailable`: the platform can't check permissions right now,
+ *   and nothing was saved.
  *
  * @example
  * ```ts

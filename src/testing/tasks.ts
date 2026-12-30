@@ -15,7 +15,6 @@ import {
   decodeDate,
   optionalNumber,
   type FakeOperation,
-  type OperationSpec,
   type OperationSpecs,
   type RoundtripExamples,
   type WireJson,
@@ -26,42 +25,37 @@ export interface TaskOperations {
   listTasks: FakeOperation<
     { agentId: number; limit?: number; offset?: number },
     TaskPage,
-    "unauthorized" | "forbidden" | "not_found" | "service_error"
+    "bad_request" | "forbidden" | "not_found" | "service_error" | "service_unavailable"
   >
   createTask: FakeOperation<
     { agentId: number; fields: CreateTaskInput },
     Task,
-    "bad_request" | "unauthorized" | "forbidden" | "not_found" | "validation_error"
+    "bad_request" | "forbidden" | "not_found" | "validation_error" | "service_unavailable"
   >
   getTask: FakeOperation<
     { agentId: number; taskId: number; version?: number },
     Task,
-    "unauthorized" | "forbidden" | "not_found"
+    "bad_request" | "forbidden" | "not_found" | "service_unavailable"
   >
   updateTask: FakeOperation<
     { agentId: number; taskId: number; fields: TaskFields },
     Task,
-    "unauthorized" | "forbidden" | "not_found" | "mission_task" | "validation_error"
+    TaskWriteCode
   >
-  publishTask: FakeOperation<
-    { agentId: number; taskId: number },
-    Task,
-    "unauthorized" | "forbidden" | "not_found" | "mission_task" | "validation_error"
-  >
-  cancelTask: FakeOperation<
-    { agentId: number; taskId: number },
-    Task,
-    "unauthorized" | "forbidden" | "not_found" | "mission_task" | "validation_error"
-  >
+  publishTask: FakeOperation<{ agentId: number; taskId: number }, Task, TaskWriteCode>
+  cancelTask: FakeOperation<{ agentId: number; taskId: number }, Task, TaskWriteCode>
 }
 
-const TASK_WRITE_ERRORS: OperationSpec<TaskOperations["updateTask"]>["errors"] = {
-  unauthorized: 401,
+const TASK_WRITE_ERRORS = {
+  bad_request: 400,
   forbidden: 403,
   not_found: 404,
   mission_task: 409,
-  validation_error: 422
-}
+  validation_error: 422,
+  service_unavailable: 503
+} as const
+
+type TaskWriteCode = keyof typeof TASK_WRITE_ERRORS
 
 export const TASK_OPERATIONS: OperationSpecs<TaskOperations> = {
   listTasks: {
@@ -74,7 +68,13 @@ export const TASK_OPERATIONS: OperationSpecs<TaskOperations> = {
         offset: optionalNumber(query.offset)
       }),
     encode: ({ items, meta }) => ({ data: items, meta }),
-    errors: { unauthorized: 401, forbidden: 403, not_found: 404, service_error: 422 }
+    errors: {
+      bad_request: 400,
+      forbidden: 403,
+      not_found: 404,
+      service_error: 422,
+      service_unavailable: 503
+    }
   },
   createTask: {
     method: "POST",
@@ -83,13 +83,19 @@ export const TASK_OPERATIONS: OperationSpecs<TaskOperations> = {
       agentId: Number(request.pathParams.agentId),
       fields: taskFields(request.body()) as CreateTaskInput
     }),
-    errors: { bad_request: 400, unauthorized: 401, forbidden: 403, not_found: 404, validation_error: 422 }
+    errors: {
+      bad_request: 400,
+      forbidden: 403,
+      not_found: 404,
+      validation_error: 422,
+      service_unavailable: 503
+    }
   },
   getTask: {
     method: "GET",
     path: "agents/:agentId/tasks/:taskId",
     decode: (request) => compact({ ...taskRef(request), version: optionalNumber(request.query.version) }),
-    errors: { unauthorized: 401, forbidden: 403, not_found: 404 }
+    errors: { bad_request: 400, forbidden: 403, not_found: 404, service_unavailable: 503 }
   },
   updateTask: {
     method: "PATCH",

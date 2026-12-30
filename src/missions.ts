@@ -242,16 +242,6 @@ export interface MissionChange {
 
 const OPERATION = "Missions"
 
-// The API's mission errors, for the doc comments below:
-//   403 `forbidden`, `no_school_user`, `launch_denied`, `mission_managed`
-//   409 `not_editable`, `locked_after_launch`, `audience_locked`,
-//       `not_launchable`, `not_pausable`, `not_cancellable`, `not_deletable`,
-//       `not_draft`
-//   422 `validation_error`, `unreadable_goal`, `launch_blocked`,
-//       `missing_sender`, `past_shutoff`, `unsupported_mission`,
-//       `ends_before_steps_finish`
-//   503 `blueprint_unavailable`, `approval_check_failed`, `service_unavailable`
-
 /**
  * List one page of missions in the App agent's product. Server-only.
  *
@@ -261,7 +251,12 @@ const OPERATION = "Missions"
  * the school and operator. Multichannel missions are not listed, and the
  * per-mission functions return 422 `unsupported_mission` for them.
  *
- * @throws {@link TrellisAppApiError} with status 401, 403, 422 or 503.
+ * @throws {@link TrellisAppApiError} with status:
+ * - 400 `bad_request`: `tab`, `kind`, or `channel` is not one of its values, or
+ *   `page` or `perPage` is not a whole number.
+ * - 403 `forbidden`: anonymous deployment, not an operator, an operator with no
+ *   role at the school, or missions not enabled for the school or the operator.
+ * - 503 `service_unavailable`: the platform can't check permissions right now.
  *
  * @example
  * ```ts
@@ -291,7 +286,10 @@ export async function listMissions(
  * List the senders per channel, the email designs and branding photos, and the
  * host agents for task missions, that a new mission may use. Server-only.
  *
- * @throws {@link TrellisAppApiError} with status 401 or 403.
+ * @throws {@link TrellisAppApiError} with status:
+ * - 403 `forbidden`: anonymous deployment, not an operator, an operator with no
+ *   role at the school, or missions not enabled for the school or the operator.
+ * - 503 `service_unavailable`: the platform can't check permissions right now.
  */
 export async function getMissionOptions(): Promise<MissionOptions> {
   requireAuthenticatedMode(OPERATION)
@@ -301,8 +299,22 @@ export async function getMissionOptions(): Promise<MissionOptions> {
 /**
  * Create a draft workflow mission. Server-only.
  *
- * @throws {@link TrellisAppApiError} with status 401, 403, 404 (`not_found`:
- * segment or permission group not assignable), 422 or 503.
+ * @throws {@link TrellisAppApiError} with status:
+ * - 400 `bad_request`: a field has a value of the wrong type, such as a count
+ *   that is not a whole number, or an `emailDesign` that is not one of its
+ *   values.
+ * - 403 `forbidden`: anonymous deployment, not an operator, an operator below
+ *   the `user` role, missions not enabled for the school or the operator, or a
+ *   segment or goal that uses a property the operator or the App can't read.
+ * - 404 `not_found`: no such segment, or a permission group that the operator
+ *   or the App can't assign.
+ * - 422 `validation_error`: a field is invalid, such as a blank name, an
+ *   `endsAt` that is not after today, or a sender the product doesn't have.
+ * - 422 `missing_sender`: no sender was given, and the product has no default
+ *   sender for the channel.
+ * - 503 `blueprint_unavailable`: the platform has no mission template for the
+ *   channel.
+ * - 503 `service_unavailable`: the platform can't check permissions right now.
  *
  * @example
  * ```ts
@@ -332,9 +344,20 @@ export async function createWorkflowMission(
 
 /**
  * Create a draft task mission. Server-only. Requires the school's
- * task-missions flag (403 `forbidden` otherwise).
+ * task-missions flag.
  *
- * @throws {@link TrellisAppApiError} with status 401, 403, 404, 422 or 503.
+ * @throws {@link TrellisAppApiError} with status:
+ * - 400 `bad_request`: a field has a value of the wrong type, such as a
+ *   `hostAgentId` that is not a number.
+ * - 403 `forbidden`: anonymous deployment, not an operator, an operator below
+ *   the `user` role, missions or task missions not enabled for the school, a
+ *   host agent that a project manages, or a segment or goal that uses a
+ *   property the operator or the App can't read.
+ * - 404 `not_found`: no such segment.
+ * - 422 `validation_error`: a field is invalid, such as a blank name, more
+ *   than one goal filter, an `endsAt` that is not after today, or a host that
+ *   is not a running agent of the App's product.
+ * - 503 `service_unavailable`: the platform can't check permissions right now.
  */
 export async function createTaskMission(
   input: CreateTaskMissionInput
@@ -349,7 +372,15 @@ export async function createTaskMission(
 /**
  * Get a workflow mission. Server-only.
  *
- * @throws {@link TrellisAppApiError} with status 401, 403, 404 or 422.
+ * @throws {@link TrellisAppApiError} with status:
+ * - 400 `bad_request`: `id` is not a whole number.
+ * - 403 `forbidden`: anonymous deployment, not an operator, an operator with no
+ *   role at the school, missions not enabled for the school or the operator, or
+ *   a mission that the operator or the App can't see, or that uses a property
+ *   they can't read.
+ * - 404 `not_found`: no such mission.
+ * - 422 `unsupported_mission`: the mission is multichannel.
+ * - 503 `service_unavailable`: the platform can't check permissions right now.
  */
 export async function getWorkflowMission(id: number): Promise<WorkflowMissionDetail> {
   requireAuthenticatedMode(OPERATION)
@@ -360,7 +391,24 @@ export async function getWorkflowMission(id: number): Promise<WorkflowMissionDet
  * Change a workflow mission. Server-only. Send at least one field; fields
  * left out are unchanged.
  *
- * @throws {@link TrellisAppApiError} with status 401, 403, 404, 409 or 422.
+ * @throws {@link TrellisAppApiError} with status:
+ * - 400 `bad_request`: `id` is not a whole number, or a field has a value of
+ *   the wrong type.
+ * - 403 `forbidden`: anonymous deployment, not an operator, an operator below
+ *   the `user` role, missions not enabled for the school or the operator, a
+ *   mission whose agent a project manages, or a mission that the operator or
+ *   the App can't see, or that uses a property they can't read.
+ * - 404 `not_found`: no such mission or segment.
+ * - 409 `audience_locked`: the segment changes while the mission runs.
+ * - 422 `validation_error`: a field is invalid, or the change sets no field or
+ *   changes the channel.
+ * - 422 `unreadable_goal`: the goal uses a property the operator can't read.
+ * - 422 `missing_sender`: the mission has no sender, and the product has no
+ *   default sender for the channel.
+ * - 422 `ends_before_steps_finish`: a running mission's new schedule ends
+ *   before its steps finish.
+ * - 422 `unsupported_mission`: the mission is multichannel.
+ * - 503 `service_unavailable`: the platform can't check permissions right now.
  */
 export async function updateWorkflowMission(
   id: number,
@@ -379,8 +427,25 @@ export async function updateWorkflowMission(
  * is still a draft as it saves, so a launch at the same moment can't turn the
  * edit into a change to a live mission.
  *
- * @throws {@link TrellisAppApiError} with status 401, 403, 404, 409 (`not_draft`
- * once the mission is no longer a draft), or 422.
+ * @throws {@link TrellisAppApiError} with status:
+ * - 400 `bad_request`: `id` is not a whole number, or a field has a value of
+ *   the wrong type.
+ * - 403 `forbidden`: anonymous deployment, not an operator, an operator below
+ *   the `user` role, missions not enabled for the school or the operator, a
+ *   mission whose agent a project manages, or a mission that the operator or
+ *   the App can't see, or that uses a property they can't read.
+ * - 404 `not_found`: no such mission or segment.
+ * - 409 `audience_locked`: the segment changes while the mission runs.
+ * - 409 `not_draft`: the mission is no longer a draft.
+ * - 422 `validation_error`: a field is invalid, or the change sets no field or
+ *   changes the channel.
+ * - 422 `unreadable_goal`: the goal uses a property the operator can't read.
+ * - 422 `missing_sender`: the mission has no sender, and the product has no
+ *   default sender for the channel.
+ * - 422 `ends_before_steps_finish`: a running mission's new schedule ends
+ *   before its steps finish.
+ * - 422 `unsupported_mission`: the mission is multichannel.
+ * - 503 `service_unavailable`: the platform can't check permissions right now.
  */
 export async function updateDraftWorkflowMission(
   id: number,
@@ -397,7 +462,17 @@ export async function updateDraftWorkflowMission(
  * Delete a workflow mission. Server-only. Returns its summary, without
  * `status`.
  *
- * @throws {@link TrellisAppApiError} with status 401, 403, 404, 409 or 422.
+ * @throws {@link TrellisAppApiError} with status:
+ * - 400 `bad_request`: `id` is not a whole number.
+ * - 403 `forbidden`: anonymous deployment, not an operator, an operator below
+ *   the `user` role, missions not enabled for the school or the operator, a
+ *   mission whose agent a project manages, or a mission that the operator or
+ *   the App can't see, or that uses a property they can't read.
+ * - 404 `not_found`: no such mission.
+ * - 409 `not_deletable`: the mission is launching, live, or waiting for
+ *   approval.
+ * - 422 `unsupported_mission`: the mission is multichannel.
+ * - 503 `service_unavailable`: the platform can't check permissions right now.
  */
 export async function deleteWorkflowMission(
   id: number
@@ -411,7 +486,15 @@ export async function deleteWorkflowMission(
 /**
  * List what blocks a workflow mission from launching. Server-only.
  *
- * @throws {@link TrellisAppApiError} with status 401, 403, 404 or 422.
+ * @throws {@link TrellisAppApiError} with status:
+ * - 400 `bad_request`: `id` is not a whole number.
+ * - 403 `forbidden`: anonymous deployment, not an operator, an operator with no
+ *   role at the school, missions not enabled for the school or the operator, or
+ *   a mission that the operator or the App can't see, or that uses a property
+ *   they can't read.
+ * - 404 `not_found`: no such mission.
+ * - 422 `unsupported_mission`: the mission is multichannel.
+ * - 503 `service_unavailable`: the platform can't check permissions right now.
  */
 export async function checkWorkflowMissionLaunch(id: number): Promise<MissionLaunchCheck> {
   requireAuthenticatedMode(OPERATION)
@@ -423,7 +506,28 @@ export async function checkWorkflowMissionLaunch(id: number): Promise<MissionLau
  * operator must be HQ or a user of the school. When launch needs approval
  * this resolves with `launch: "pending_approval"`; it does not throw.
  *
- * @throws {@link TrellisAppApiError} with status 401, 403, 404, 409, 422 or 503.
+ * @throws {@link TrellisAppApiError} with status:
+ * - 400 `bad_request`: `id` is not a whole number.
+ * - 403 `forbidden`: anonymous deployment, not an operator, an operator below
+ *   the `user` role, missions not enabled for the school or the operator, a
+ *   mission whose agent a project manages, or a mission that the operator or
+ *   the App can't see, or that uses a property they can't read.
+ * - 403 `no_school_user`: the operator is neither HQ nor a user of the school.
+ * - 403 `launch_denied`: an approval policy denied the launch.
+ * - 404 `not_found`: no such mission.
+ * - 409 `not_launchable`: the mission can't launch from its state, such as a
+ *   finished mission or one waiting for approval.
+ * - 422 `validation_error`: a field value fails validation.
+ * - 422 `unreadable_goal`: the goal uses a property the operator can't read.
+ * - 422 `missing_sender`: an email mission has no sender, and no default
+ *   sender can be set.
+ * - 422 `past_shutoff`: the agent's automatic shutoff time has passed.
+ * - 422 `ends_before_steps_finish`: the end date comes before the mission's
+ *   steps finish.
+ * - 422 `unsupported_mission`: the mission is multichannel.
+ * - 503 `approval_check_failed`: the platform couldn't check whether the
+ *   launch needs approval.
+ * - 503 `service_unavailable`: the platform can't check permissions right now.
  */
 export async function launchWorkflowMission(id: number): Promise<MissionLaunch> {
   requireAuthenticatedMode(OPERATION)
@@ -434,7 +538,17 @@ export async function launchWorkflowMission(id: number): Promise<MissionLaunch> 
  * Pause a workflow mission. Server-only. A mission already paused or finished
  * is returned unchanged.
  *
- * @throws {@link TrellisAppApiError} with status 401, 403, 404, 409 or 422.
+ * @throws {@link TrellisAppApiError} with status:
+ * - 400 `bad_request`: `id` is not a whole number.
+ * - 403 `forbidden`: anonymous deployment, not an operator, an operator below
+ *   the `user` role, missions not enabled for the school or the operator, a
+ *   mission whose agent a project manages, or a mission that the operator or
+ *   the App can't see, or that uses a property they can't read.
+ * - 404 `not_found`: no such mission.
+ * - 409 `not_pausable`: the mission is waiting for approval, or its launch was
+ *   denied.
+ * - 422 `unsupported_mission`: the mission is multichannel.
+ * - 503 `service_unavailable`: the platform can't check permissions right now.
  */
 export async function pauseWorkflowMission(id: number): Promise<MissionChange> {
   requireAuthenticatedMode(OPERATION)
@@ -444,7 +558,14 @@ export async function pauseWorkflowMission(id: number): Promise<MissionChange> {
 /**
  * Get a task mission. Server-only.
  *
- * @throws {@link TrellisAppApiError} with status 401, 403, 404 or 422.
+ * @throws {@link TrellisAppApiError} with status:
+ * - 400 `bad_request`: `id` is not a whole number.
+ * - 403 `forbidden`: anonymous deployment, not an operator, an operator with no
+ *   role at the school, missions not enabled for the school or the operator, or
+ *   a mission that the operator or the App can't see, or that uses a property
+ *   they can't read.
+ * - 404 `not_found`: no such mission.
+ * - 503 `service_unavailable`: the platform can't check permissions right now.
  */
 export async function getTaskMission(id: number): Promise<TaskMissionDetail> {
   requireAuthenticatedMode(OPERATION)
@@ -455,7 +576,21 @@ export async function getTaskMission(id: number): Promise<TaskMissionDetail> {
  * Change a task mission. Server-only. Send at least one field; fields left
  * out are unchanged.
  *
- * @throws {@link TrellisAppApiError} with status 401, 403, 404, 409 or 422.
+ * @throws {@link TrellisAppApiError} with status:
+ * - 400 `bad_request`: `id` is not a whole number, or a field has a value of
+ *   the wrong type.
+ * - 403 `forbidden`: anonymous deployment, not an operator, an operator below
+ *   the `user` role, missions not enabled for the school or the operator, a
+ *   mission whose host agent a project manages, or a mission that the operator
+ *   or the App can't see, or that uses a property they can't read.
+ * - 404 `not_found`: no such mission or segment.
+ * - 409 `not_editable`: the mission is waiting for approval, has ended, or is
+ *   still launching.
+ * - 409 `locked_after_launch`: the mission has launched, so its name,
+ *   segment, goal, and host agent can't change.
+ * - 422 `validation_error`: a field is invalid, the change sets no field, or it
+ *   clears a launched mission's end date.
+ * - 503 `service_unavailable`: the platform can't check permissions right now.
  */
 export async function updateTaskMission(
   id: number,
@@ -471,7 +606,14 @@ export async function updateTaskMission(
 /**
  * List what blocks a task mission from launching. Server-only.
  *
- * @throws {@link TrellisAppApiError} with status 401, 403, 404 or 422.
+ * @throws {@link TrellisAppApiError} with status:
+ * - 400 `bad_request`: `id` is not a whole number.
+ * - 403 `forbidden`: anonymous deployment, not an operator, an operator with no
+ *   role at the school, missions not enabled for the school or the operator, or
+ *   a mission that the operator or the App can't see, or that uses a property
+ *   they can't read.
+ * - 404 `not_found`: no such mission.
+ * - 503 `service_unavailable`: the platform can't check permissions right now.
  */
 export async function checkTaskMissionLaunch(id: number): Promise<MissionLaunchCheck> {
   requireAuthenticatedMode(OPERATION)
@@ -480,10 +622,25 @@ export async function checkTaskMissionLaunch(id: number): Promise<MissionLaunchC
 
 /**
  * Launch a draft task mission. Server-only. A launching or live mission
- * resolves with `launch: "already_running"`; pending-approval, paused-host and
- * finished missions throw 409 `not_launchable`.
+ * resolves with `launch: "already_running"`.
  *
- * @throws {@link TrellisAppApiError} with status 401, 403, 404, 409, 422 or 503.
+ * @throws {@link TrellisAppApiError} with status:
+ * - 400 `bad_request`: `id` is not a whole number.
+ * - 403 `forbidden`: anonymous deployment, not an operator, an operator below
+ *   the `user` role, missions not enabled for the school or the operator, a
+ *   mission whose host agent a project manages, or a mission that the operator
+ *   or the App can't see, or that uses a property they can't read.
+ * - 403 `no_school_user`: the operator is neither HQ nor a user of the school.
+ * - 403 `launch_denied`: an approval policy denied the launch.
+ * - 404 `not_found`: no such mission.
+ * - 409 `not_editable`: the mission changed state as it launched.
+ * - 409 `not_launchable`: the mission is waiting for approval, its host agent
+ *   is paused, or it has finished.
+ * - 422 `launch_blocked`: something blocks the launch; `body.message` says
+ *   what, and {@link checkTaskMissionLaunch} lists it.
+ * - 503 `approval_check_failed`: the platform couldn't check whether the
+ *   launch needs approval.
+ * - 503 `service_unavailable`: the platform can't check permissions right now.
  */
 export async function launchTaskMission(id: number): Promise<MissionLaunch> {
   requireAuthenticatedMode(OPERATION)
@@ -493,7 +650,15 @@ export async function launchTaskMission(id: number): Promise<MissionLaunch> {
 /**
  * Cancel a task mission. Server-only.
  *
- * @throws {@link TrellisAppApiError} with status 401, 403, 404, 409 or 422.
+ * @throws {@link TrellisAppApiError} with status:
+ * - 400 `bad_request`: `id` is not a whole number.
+ * - 403 `forbidden`: anonymous deployment, not an operator, an operator below
+ *   the `user` role, missions not enabled for the school or the operator, a
+ *   mission whose host agent a project manages, or a mission that the operator
+ *   or the App can't see, or that uses a property they can't read.
+ * - 404 `not_found`: no such mission.
+ * - 409 `not_cancellable`: the mission is not launching, live, or paused.
+ * - 503 `service_unavailable`: the platform can't check permissions right now.
  */
 export async function cancelTaskMission(id: number): Promise<MissionChange> {
   requireAuthenticatedMode(OPERATION)

@@ -2,11 +2,21 @@ import { adoptFile, fileUrl } from "../../user-uploads/server.js"
 import type { FakeOperation, OperationSpecs, RoundtripExamples } from "../http.js"
 
 export interface UserUploadOperations {
-  fileUrl: FakeOperation<{ s3Key: string }, string, "file_not_found" | "bad_request">
+  fileUrl: FakeOperation<
+    { s3Key: string },
+    string,
+    "file_not_found" | "bad_request" | "forbidden" | "service_unavailable"
+  >
   adoptFile: FakeOperation<
     { s3Key: string; filename: string },
     string,
-    "file_not_found" | "file_too_large" | "unsupported_file_type" | "bad_request"
+    | "file_not_found"
+    | "file_too_large"
+    | "unsupported_file_type"
+    | "bad_request"
+    | "forbidden"
+    | "validation_error"
+    | "service_unavailable"
   >
 }
 
@@ -19,7 +29,7 @@ export const USER_UPLOAD_OPERATIONS: OperationSpecs<UserUploadOperations> = {
     path: "apps-runtime/uploads/read-url",
     decode: (request) => ({ s3Key: request.body().s3_key }),
     encode: (url) => ({ data: { url, expires_in: READ_URL_LIFETIME_SECONDS } }),
-    errors: { bad_request: 400, file_not_found: 404 }
+    errors: { bad_request: 400, forbidden: 403, file_not_found: 404, service_unavailable: 503 }
   },
   adoptFile: {
     method: "POST",
@@ -29,7 +39,15 @@ export const USER_UPLOAD_OPERATIONS: OperationSpecs<UserUploadOperations> = {
       return { s3Key: s3_key, filename }
     },
     encode: (uploadId) => ({ data: { upload_id: uploadId } }),
-    errors: { bad_request: 400, file_too_large: 400, unsupported_file_type: 400, file_not_found: 404 }
+    errors: {
+      bad_request: 400,
+      file_too_large: 400,
+      unsupported_file_type: 400,
+      forbidden: 403,
+      file_not_found: 404,
+      validation_error: 422,
+      service_unavailable: 503
+    }
   }
 }
 

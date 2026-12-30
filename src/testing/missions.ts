@@ -40,97 +40,109 @@ import {
   type WireRequest
 } from "./http.js"
 
-/** The error codes of the Missions functions. */
-export type MissionErrorCode =
-  | "unauthorized"
-  | "forbidden"
-  | "no_school_user"
-  | "launch_denied"
-  | "mission_managed"
-  | "not_found"
-  | "not_editable"
-  | "locked_after_launch"
-  | "audience_locked"
-  | "not_launchable"
-  | "not_pausable"
-  | "not_cancellable"
-  | "not_deletable"
-  | "not_draft"
-  | "validation_error"
-  | "unreadable_goal"
-  | "launch_blocked"
-  | "missing_sender"
-  | "past_shutoff"
-  | "unsupported_mission"
-  | "ends_before_steps_finish"
-  | "blueprint_unavailable"
-  | "approval_check_failed"
-  | "service_unavailable"
+// What every function that takes a mission's id can get.
+const MISSION_LOOKUP_ERRORS = {
+  bad_request: 400,
+  forbidden: 403,
+  not_found: 404,
+  service_unavailable: 503
+} as const
+
+// A workflow mission can also be multichannel, which an App can't manage.
+const WORKFLOW_LOOKUP_ERRORS = { ...MISSION_LOOKUP_ERRORS, unsupported_mission: 422 } as const
+
+// What changing a workflow mission can get, whether it's a draft or not.
+const WORKFLOW_EDIT_ERRORS = {
+  ...WORKFLOW_LOOKUP_ERRORS,
+  audience_locked: 409,
+  validation_error: 422,
+  unreadable_goal: 422,
+  missing_sender: 422,
+  ends_before_steps_finish: 422
+} as const
+
+type MissionLookupCode = keyof typeof MISSION_LOOKUP_ERRORS
+type WorkflowLookupCode = keyof typeof WORKFLOW_LOOKUP_ERRORS
+type WorkflowEditCode = keyof typeof WORKFLOW_EDIT_ERRORS
 
 export interface MissionOperations {
-  listMissions: FakeOperation<ListMissionsOptions, MissionPage, MissionErrorCode>
-  getMissionOptions: FakeOperation<Record<string, never>, MissionOptions, MissionErrorCode>
+  listMissions: FakeOperation<
+    ListMissionsOptions,
+    MissionPage,
+    "bad_request" | "forbidden" | "service_unavailable"
+  >
+  getMissionOptions: FakeOperation<
+    Record<string, never>,
+    MissionOptions,
+    "forbidden" | "service_unavailable"
+  >
   createWorkflowMission: FakeOperation<
     CreateWorkflowMissionInput,
     WorkflowMissionDetail,
-    MissionErrorCode
+    | "bad_request"
+    | "forbidden"
+    | "not_found"
+    | "validation_error"
+    | "missing_sender"
+    | "blueprint_unavailable"
+    | "service_unavailable"
   >
-  createTaskMission: FakeOperation<CreateTaskMissionInput, TaskMissionDetail, MissionErrorCode>
-  getWorkflowMission: FakeOperation<{ id: number }, WorkflowMissionDetail, MissionErrorCode>
+  createTaskMission: FakeOperation<
+    CreateTaskMissionInput,
+    TaskMissionDetail,
+    "bad_request" | "forbidden" | "not_found" | "validation_error" | "service_unavailable"
+  >
+  getWorkflowMission: FakeOperation<{ id: number }, WorkflowMissionDetail, WorkflowLookupCode>
   updateWorkflowMission: FakeOperation<
     { id: number; fields: WorkflowMissionFields },
     WorkflowMissionDetail,
-    MissionErrorCode
+    WorkflowEditCode
   >
   updateDraftWorkflowMission: FakeOperation<
     { id: number; fields: WorkflowMissionFields },
     WorkflowMissionDetail,
-    MissionErrorCode
+    WorkflowEditCode | "not_draft"
   >
   deleteWorkflowMission: FakeOperation<
     { id: number },
     { mission: Omit<MissionSummary, "status"> },
-    MissionErrorCode
+    WorkflowLookupCode | "not_deletable"
   >
-  checkWorkflowMissionLaunch: FakeOperation<{ id: number }, MissionLaunchCheck, MissionErrorCode>
-  launchWorkflowMission: FakeOperation<{ id: number }, MissionLaunch, MissionErrorCode>
-  pauseWorkflowMission: FakeOperation<{ id: number }, MissionChange, MissionErrorCode>
-  getTaskMission: FakeOperation<{ id: number }, TaskMissionDetail, MissionErrorCode>
+  checkWorkflowMissionLaunch: FakeOperation<{ id: number }, MissionLaunchCheck, WorkflowLookupCode>
+  launchWorkflowMission: FakeOperation<
+    { id: number },
+    MissionLaunch,
+    | WorkflowLookupCode
+    | "no_school_user"
+    | "launch_denied"
+    | "not_launchable"
+    | "validation_error"
+    | "unreadable_goal"
+    | "missing_sender"
+    | "past_shutoff"
+    | "ends_before_steps_finish"
+    | "approval_check_failed"
+  >
+  pauseWorkflowMission: FakeOperation<{ id: number }, MissionChange, WorkflowLookupCode | "not_pausable">
+  getTaskMission: FakeOperation<{ id: number }, TaskMissionDetail, MissionLookupCode>
   updateTaskMission: FakeOperation<
     { id: number; fields: TaskMissionFields },
     TaskMissionDetail,
-    MissionErrorCode
+    MissionLookupCode | "not_editable" | "locked_after_launch" | "validation_error"
   >
-  checkTaskMissionLaunch: FakeOperation<{ id: number }, MissionLaunchCheck, MissionErrorCode>
-  launchTaskMission: FakeOperation<{ id: number }, MissionLaunch, MissionErrorCode>
-  cancelTaskMission: FakeOperation<{ id: number }, MissionChange, MissionErrorCode>
-}
-
-const MISSION_ERRORS: Record<MissionErrorCode, number> = {
-  unauthorized: 401,
-  forbidden: 403,
-  no_school_user: 403,
-  launch_denied: 403,
-  mission_managed: 403,
-  not_found: 404,
-  not_editable: 409,
-  locked_after_launch: 409,
-  audience_locked: 409,
-  not_launchable: 409,
-  not_pausable: 409,
-  not_cancellable: 409,
-  not_deletable: 409,
-  not_draft: 409,
-  validation_error: 422,
-  unreadable_goal: 422,
-  launch_blocked: 422,
-  missing_sender: 422,
-  past_shutoff: 422,
-  unsupported_mission: 422,
-  ends_before_steps_finish: 422,
-  blueprint_unavailable: 503,
-  approval_check_failed: 503,
-  service_unavailable: 503
+  checkTaskMissionLaunch: FakeOperation<{ id: number }, MissionLaunchCheck, MissionLookupCode>
+  launchTaskMission: FakeOperation<
+    { id: number },
+    MissionLaunch,
+    | MissionLookupCode
+    | "no_school_user"
+    | "launch_denied"
+    | "not_editable"
+    | "not_launchable"
+    | "launch_blocked"
+    | "approval_check_failed"
+  >
+  cancelTaskMission: FakeOperation<{ id: number }, MissionChange, MissionLookupCode | "not_cancellable">
 }
 
 export const MISSION_OPERATIONS: OperationSpecs<MissionOperations> = {
@@ -147,7 +159,7 @@ export const MISSION_OPERATIONS: OperationSpecs<MissionOperations> = {
         perPage: optionalNumber(query.per_page)
       }) as ListMissionsOptions,
     encode: ({ items, meta }) => ({ data: items, meta }),
-    errors: MISSION_ERRORS
+    errors: { bad_request: 400, forbidden: 403, service_unavailable: 503 }
   },
   // Ahead of getWorkflowMission, because findOperation takes the first
   // function whose path matches, and `missions/:id` also matches
@@ -156,7 +168,7 @@ export const MISSION_OPERATIONS: OperationSpecs<MissionOperations> = {
     method: "GET",
     path: "missions/options",
     decode: () => ({}),
-    errors: MISSION_ERRORS
+    errors: { forbidden: 403, service_unavailable: 503 }
   },
   createWorkflowMission: {
     method: "POST",
@@ -169,86 +181,119 @@ export const MISSION_OPERATIONS: OperationSpecs<MissionOperations> = {
         permissionGroupId: body.permission_group_id
       } as CreateWorkflowMissionInput
     },
-    errors: MISSION_ERRORS
+    errors: {
+      bad_request: 400,
+      forbidden: 403,
+      not_found: 404,
+      validation_error: 422,
+      missing_sender: 422,
+      blueprint_unavailable: 503,
+      service_unavailable: 503
+    }
   },
   createTaskMission: {
     method: "POST",
     path: "missions",
     when: (request) => request.body().kind === "task",
     decode: (request) => taskMissionFields(request.body()) as CreateTaskMissionInput,
-    errors: MISSION_ERRORS
+    errors: {
+      bad_request: 400,
+      forbidden: 403,
+      not_found: 404,
+      validation_error: 422,
+      service_unavailable: 503
+    }
   },
   getWorkflowMission: {
     method: "GET",
     path: "missions/:id",
     decode: missionRef,
-    errors: MISSION_ERRORS
+    errors: WORKFLOW_LOOKUP_ERRORS
   },
   updateWorkflowMission: {
     method: "PATCH",
     path: "missions/:id",
     decode: (request) => ({ ...missionRef(request), fields: workflowMissionFields(request.body()) }),
-    errors: MISSION_ERRORS
+    errors: WORKFLOW_EDIT_ERRORS
   },
   updateDraftWorkflowMission: {
     method: "PATCH",
     path: "missions/:id/draft",
     decode: (request) => ({ ...missionRef(request), fields: workflowMissionFields(request.body()) }),
-    errors: MISSION_ERRORS
+    errors: { ...WORKFLOW_EDIT_ERRORS, not_draft: 409 }
   },
   deleteWorkflowMission: {
     method: "DELETE",
     path: "missions/:id",
     decode: missionRef,
-    errors: MISSION_ERRORS
+    errors: { ...WORKFLOW_LOOKUP_ERRORS, not_deletable: 409 }
   },
   checkWorkflowMissionLaunch: {
     method: "GET",
     path: "missions/:id/launch_check",
     decode: missionRef,
-    errors: MISSION_ERRORS
+    errors: WORKFLOW_LOOKUP_ERRORS
   },
   launchWorkflowMission: {
     method: "POST",
     path: "missions/:id/launch",
     decode: missionRef,
-    errors: MISSION_ERRORS
+    errors: {
+      ...WORKFLOW_LOOKUP_ERRORS,
+      no_school_user: 403,
+      launch_denied: 403,
+      not_launchable: 409,
+      validation_error: 422,
+      unreadable_goal: 422,
+      missing_sender: 422,
+      past_shutoff: 422,
+      ends_before_steps_finish: 422,
+      approval_check_failed: 503
+    }
   },
   pauseWorkflowMission: {
     method: "POST",
     path: "missions/:id/pause",
     decode: missionRef,
-    errors: MISSION_ERRORS
+    errors: { ...WORKFLOW_LOOKUP_ERRORS, not_pausable: 409 }
   },
   getTaskMission: {
     method: "GET",
     path: "missions/tasks/:id",
     decode: missionRef,
-    errors: MISSION_ERRORS
+    errors: MISSION_LOOKUP_ERRORS
   },
   updateTaskMission: {
     method: "PATCH",
     path: "missions/tasks/:id",
     decode: (request) => ({ ...missionRef(request), fields: taskMissionFields(request.body()) }),
-    errors: MISSION_ERRORS
+    errors: { ...MISSION_LOOKUP_ERRORS, not_editable: 409, locked_after_launch: 409, validation_error: 422 }
   },
   checkTaskMissionLaunch: {
     method: "GET",
     path: "missions/tasks/:id/launch_check",
     decode: missionRef,
-    errors: MISSION_ERRORS
+    errors: MISSION_LOOKUP_ERRORS
   },
   launchTaskMission: {
     method: "POST",
     path: "missions/tasks/:id/launch",
     decode: missionRef,
-    errors: MISSION_ERRORS
+    errors: {
+      ...MISSION_LOOKUP_ERRORS,
+      no_school_user: 403,
+      launch_denied: 403,
+      not_editable: 409,
+      not_launchable: 409,
+      launch_blocked: 422,
+      approval_check_failed: 503
+    }
   },
   cancelTaskMission: {
     method: "POST",
     path: "missions/tasks/:id/cancel",
     decode: missionRef,
-    errors: MISSION_ERRORS
+    errors: { ...MISSION_LOOKUP_ERRORS, not_cancellable: 409 }
   }
 }
 
