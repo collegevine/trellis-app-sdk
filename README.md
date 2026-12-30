@@ -709,7 +709,8 @@ it("summarizes the student", async () => {
   constituent in an authenticated deployment, and `runAnonymously(fn)` in an
   anonymous deployment. The user signs in when `runAs` is called, unless the
   test gives an earlier `signedInAt`, such as to test code that requires a
-  recent sign-in.
+  recent sign-in. A user can have `emailHashes` as well as `emails`, for an
+  app that recognizes particular people by the hashes of their addresses.
 
 The API reference documents how each function's calls are recorded. The fake
 covers the Trellis App API only, not the browser's `uploadFile`. For
