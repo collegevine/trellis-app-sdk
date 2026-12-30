@@ -21,3 +21,6 @@ jobs:
       - run: npm run typecheck
 
       - run: npm test
+
+      # This runs separately from `npm test`, because it builds `e2e/app` before running.
+      - run: npm run test:app-server
