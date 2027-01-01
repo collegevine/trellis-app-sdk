@@ -54,11 +54,11 @@ export interface AppServer {
  *
  * @example
  * ```ts
- * import { chromium, type Browser } from "playwright-core"
+ * import type { Browser } from "playwright-core"
  * import { afterAll, afterEach, beforeAll, beforeEach, it } from "vitest"
  * import {
- *   browserExecutablePath,
  *   fakeTrellisApi,
+ *   launchBrowser,
  *   startAppServer,
  *   type AppServer,
  *   type FakeTrellisApi
@@ -68,7 +68,7 @@ export interface AppServer {
  * let browser: Browser
  * beforeAll(async () => {
  *   app = await startAppServer()
- *   browser = await chromium.launch({ executablePath: browserExecutablePath() })
+ *   browser = await launchBrowser()
  * }, 60_000)
  * afterAll(async () => {
  *   await browser?.close()

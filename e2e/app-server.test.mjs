@@ -1,15 +1,14 @@
-// Drives the app in e2e/app in a browser through `startAppServer`, the way an
-// app's browser tests do. The app imports the built SDK as a package, so run
-// it with `npm run test:app-server`, which builds the SDK first and runs the
-// test from the app's directory.
+// Drives the app in e2e/app through `startAppServer`, in a browser from
+// `launchBrowser`, the way an app's browser tests do. The app imports the built
+// SDK as a package, so run it with `npm run test:app-server`, which builds the
+// SDK first and runs the test from the app's directory.
 
 import assert from "node:assert/strict"
 import { mkdir, rm, symlink } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { after, afterEach, before, beforeEach, test } from "node:test"
 import { fileURLToPath } from "node:url"
-import { chromium } from "playwright-core"
-import { browserExecutablePath, fakeTrellisApi, startAppServer } from "@collegevine/trellis-app-sdk/testing"
+import { fakeTrellisApi, launchBrowser, startAppServer } from "@collegevine/trellis-app-sdk/testing"
 
 const SDK_DIR = join(dirname(fileURLToPath(import.meta.url)), "..")
 const APP_MODULES_DIR = join(SDK_DIR, "e2e", "app", "node_modules")
@@ -31,7 +30,7 @@ before(async () => {
   await symlink(SDK_DIR, join(APP_MODULES_DIR, "@collegevine", "trellis-app-sdk"), "dir")
 
   app = await startAppServer()
-  browser = await chromium.launch({ executablePath: browserExecutablePath() })
+  browser = await launchBrowser()
 })
 
 after(async () => {
@@ -107,4 +106,18 @@ test("navigates to a route with a browser dependency of its own without reloadin
   await page.waitForTimeout(1000)
   assert.equal(loads, 1)
   await page.close()
+})
+
+test("gives up on a missing element after 10 seconds, on pages from newPage and from newContext", async () => {
+  const context = await browser.newContext()
+  const pages = [await browser.newPage(), await context.newPage()]
+
+  await Promise.all(
+    pages.map(async (page) => {
+      await page.setContent("<p>The Shire</p>")
+      await assert.rejects(page.getByText("Mordor").waitFor(), /Timeout 10000ms exceeded/)
+    })
+  )
+  await pages[0].close()
+  await context.close()
 })

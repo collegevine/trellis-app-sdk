@@ -36,7 +36,7 @@ export type { FakeOperation } from "./testing/http.js"
 export type { MissionErrorCode } from "./testing/missions.js"
 export type { FakeOperationName, FakeOperations } from "./testing/operations.js"
 export { startAppServer, type AppServer } from "./testing/app-server.js"
-export { browserExecutablePath } from "./testing/browser.js"
+export { launchBrowser } from "./testing/browser.js"
 export { startTestDatabase, type TestDatabase } from "./testing/test-database.js"
 
 // The `.invalid` TLD is explicitly defined as nonexistent in RFC 6761. We

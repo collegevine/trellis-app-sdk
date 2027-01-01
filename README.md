@@ -751,19 +751,18 @@ it("saves the note", async () => {
 can drive the app in a browser with Playwright. The web server runs in the same
 process and worker as the test, so all mocks and fakes work as expected.
 Chromium browser is already available in both CI and agent sandbox. Use
-`browserExecutablePath()` to find the browser executable. Install Playwright
-without its browsers:
+`launchBrowser()` to launch it. Install Playwright without its browsers:
 
 ```bash
 npm install --save-dev playwright-core
 ```
 
 ```ts
-import { chromium, type Browser } from "playwright-core"
+import type { Browser } from "playwright-core"
 import { afterAll, afterEach, beforeAll, beforeEach, it } from "vitest"
 import {
-  browserExecutablePath,
   fakeTrellisApi,
+  launchBrowser,
   startAppServer,
   type AppServer,
   type FakeTrellisApi
@@ -773,7 +772,7 @@ let app: AppServer
 let browser: Browser
 beforeAll(async () => {
   app = await startAppServer()
-  browser = await chromium.launch({ executablePath: browserExecutablePath() })
+  browser = await launchBrowser()
 }, 60_000)
 afterAll(async () => {
   await browser?.close()
@@ -808,6 +807,10 @@ it("greets the hobbit who signed the guest book", { timeout: 30_000 }, async () 
 - Write at least one integration browser "smoke test" - a test that loads the
   app and pokes around a little to make sure nothing major is broken, without
   testing every single feature and edge case.
+- Pages in the browser from `launchBrowser()` wait at most 10 seconds for an
+  element, a navigation, or anything else, instead of Playwright's usual 30.
+  Give a step that is slow on purpose its own longer timeout, such as
+  `waitFor({ timeout: 30_000 })`.
 - Inside `trellis.runAs(user, fn)`, every browser that opens the app is signed
   in as `user`. A browser's requests after `runAs` exits are no longer signed
   in, so do everything that needs `user` inside the block. Tests that need two
@@ -828,8 +831,8 @@ npm run build
 ```
 
 `npm run test:app-server` builds the SDK and drives the app in `e2e/app` in a
-browser through `startAppServer`. It needs Google Chrome or Playwright's
-Chromium (`npx playwright-core install chromium`).
+browser through `startAppServer` and `launchBrowser`. It needs Google Chrome or
+Playwright's Chromium (`npx playwright-core install chromium`).
 
 Every push to `main` publishes a new version to the Apps registry (our private
 npm registry), and moves its `latest` tag (see `scripts/publish.sh`). The patch

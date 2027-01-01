@@ -1,9 +1,15 @@
 import { existsSync, readdirSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, join } from "node:path"
+import type { Browser } from "playwright-core"
 
 const PLAYWRIGHT_CHROMIUM_DIR = /^chromium-(\d+)$/
 const MACOS_APP_BUNDLE_SUFFIX = ".app"
+
+// Shorter than a browser test's own timeout, so that a step waiting for a
+// missing element fails with Playwright's error, which names the element,
+// rather than with the test's timeout, which doesn't.
+const PAGE_TIMEOUT_MS = 10_000
 
 const GOOGLE_CHROME: Partial<Record<NodeJS.Platform, string>> = {
   linux: "/opt/google/chrome/chrome",
@@ -11,14 +17,62 @@ const GOOGLE_CHROME: Partial<Record<NodeJS.Platform, string>> = {
 }
 
 /**
- * The path to a Chromium or Google Chrome that is installed on this machine,
- * for passing to Playwright in `chromium.launch({ executablePath })`. The
- * agent's sandbox has Playwright's own Chromium installed, and the CI test run
- * has Chrome. App tests shouldn't download/install their own browser.
+ * Launches the Chromium or Google Chrome that is installed on this machine, for
+ * driving the app in browser tests with Playwright. The agent's sandbox has
+ * Playwright's own Chromium installed, and the CI test run has Chrome, so app
+ * tests don't download a browser of their own. The app needs the
+ * `playwright-core` package in its devDependencies.
  *
- * It returns the newest Chromium that Playwright has downloaded, whatever the
- * version of Playwright that the app uses, and otherwise Google Chrome. Crashes
- * when neither can be found.
+ * Every page that the browser opens waits at most 10 seconds for an element, a
+ * navigation, or anything else, instead of Playwright's usual 30. A step that
+ * waits for a missing element then fails with Playwright's error, which names
+ * the element, before the test's own timeout runs out. Give a step that is slow
+ * on purpose its own longer timeout, such as `waitFor({ timeout: 30_000 })`.
+ *
+ * Crashes when the machine has neither Playwright's Chromium nor Google Chrome.
+ */
+export async function launchBrowser(): Promise<Browser> {
+  const { chromium } = await loadPlaywright()
+  const browser = await chromium.launch({ executablePath: browserExecutablePath() })
+
+  // Playwright sets default timeouts on contexts and pages only, not on a whole
+  // browser. `newPage` creates its page's context with `newContext`, but setting
+  // the timeout in both doesn't depend on that.
+  const newContext = browser.newContext.bind(browser)
+  browser.newContext = async (options) => {
+    const context = await newContext(options)
+    context.setDefaultTimeout(PAGE_TIMEOUT_MS)
+    return context
+  }
+  const newPage = browser.newPage.bind(browser)
+  browser.newPage = async (options) => {
+    const page = await newPage(options)
+    page.context().setDefaultTimeout(PAGE_TIMEOUT_MS)
+    return page
+  }
+  return browser
+}
+
+// Loading the module on demand, so apps don't have to have it installed if they
+// don't need browser tests.
+async function loadPlaywright(): Promise<typeof import("playwright-core")> {
+  try {
+    return await import("playwright-core")
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ERR_MODULE_NOT_FOUND") throw error
+    throw new Error(
+      "Browser tests need the playwright-core package. Add it to the app's devDependencies: " +
+        "npm install --save-dev playwright-core",
+      { cause: error }
+    )
+  }
+}
+
+/**
+ * The path to a Chromium or Google Chrome that is installed on this machine:
+ * the newest Chromium that Playwright has downloaded, whatever the version of
+ * Playwright that the app uses, and otherwise Google Chrome. Crashes when
+ * neither can be found.
  */
 export function browserExecutablePath(): string {
   const found = playwrightChromium() ?? googleChrome()
