@@ -15,12 +15,14 @@ import {
   AUTH_MODE_ANONYMOUS,
   AUTH_MODE_AUTHENTICATED,
   ENV_AUTH_MODE,
+  ENV_AUTHORIZE_URL,
   ENV_COOKIE_NAME_PREFIX,
   ENV_COOKIE_SIGNING_KEY,
   ENV_TRELLIS_API_URL,
   ENV_TRELLIS_APP_API_SECRET,
   type AuthMode
 } from "./env.js"
+import { setBrowserSession } from "./testing/app-server.js"
 import { setEnv } from "./testing/env.js"
 import type { FakeOperation, OperationSpec } from "./testing/http.js"
 import {
@@ -33,6 +35,8 @@ import {
 export type { FakeOperation } from "./testing/http.js"
 export type { MissionErrorCode } from "./testing/missions.js"
 export type { FakeOperationName, FakeOperations } from "./testing/operations.js"
+export { startAppServer, type AppServer } from "./testing/app-server.js"
+export { launchBrowser } from "./testing/browser.js"
 export { startTestDatabase, type TestDatabase } from "./testing/test-database.js"
 
 // The `.invalid` TLD is explicitly defined as nonexistent in RFC 6761. We
@@ -40,6 +44,7 @@ export { startTestDatabase, type TestDatabase } from "./testing/test-database.js
 // Node `fetch`, it won't actually resolve and make a call.
 const FAKE_API_URL = "https://trellis-api.invalid/trellis/api/v1/"
 const FAKE_API_PATH = new URL(FAKE_API_URL).pathname
+const FAKE_AUTHORIZE_URL = "https://trellis-api.invalid/trellis/apps/oauth/authorize"
 const FAKE_APP_URL = "https://app.test/"
 const FAKE_DEPLOYMENT_SECRET = "tas_fake-deployment-secret"
 const FAKE_ACCESS_TOKEN = "tau_fake-access-token"
@@ -129,12 +134,14 @@ export interface FakeTrellisApi {
 
   /**
    * Runs `fn` with `user` signed in to an authenticated deployment. Inside the
-   * call, `getTrellisUser()` will return `user`, and SDK calls go to the API
-   * authenticated as `user`.
+   * call, `getTrellisUser()` will return `user`, SDK calls go to the API
+   * authenticated as `user`, and every browser that opens the app served by
+   * {@link startAppServer} is signed in as `user`.
    *
    * It sets `TRELLIS_APP_AUTH_MODE` to `authenticated` until `fn` returns, or
    * until the promise it returns settles, so don't run code as different users
-   * at the same time.
+   * at the same time. A browser's requests after that are no longer signed in,
+   * so do everything that needs `user` inside `fn`.
    *
    * @example
    * ```ts
@@ -200,9 +207,10 @@ let installed: FakeTrellisApi | undefined
  * The fake answers the HTTP requests that the SDK functions make, so the app's
  * calls run through the real SDK code. It replaces the global `fetch`, and
  * passes requests for non-API URLs on to the real one. It sets the env vars for
- * the SDK: `TRELLIS_API_URL`, `TRELLIS_APP_API_SECRET`, and
- * `TRELLIS_APP_AUTH_MODE` (`anonymous`), plus `TRELLIS_APP_COOKIE_SIGNING_KEY`
- * and `TRELLIS_APP_COOKIE_NAME_PREFIX` when they're unset.
+ * the SDK: `TRELLIS_API_URL`, `TRELLIS_APP_API_SECRET`,
+ * `TRELLIS_APP_AUTHORIZE_URL`, and `TRELLIS_APP_AUTH_MODE` (`anonymous`), plus
+ * `TRELLIS_APP_COOKIE_SIGNING_KEY` and `TRELLIS_APP_COOKIE_NAME_PREFIX` when
+ * they're unset.
  *
  * {@link FakeTrellisApi.uninstall} restores everything. Only one fake can be
  * installed at a time, so install one before each test and uninstall it after.
@@ -264,6 +272,7 @@ export function fakeTrellisApi(): FakeTrellisApi {
   const restoreEnv = setEnv({
     [ENV_TRELLIS_API_URL]: FAKE_API_URL,
     [ENV_TRELLIS_APP_API_SECRET]: FAKE_DEPLOYMENT_SECRET,
+    [ENV_AUTHORIZE_URL]: FAKE_AUTHORIZE_URL,
     [ENV_AUTH_MODE]: AUTH_MODE_ANONYMOUS,
     [ENV_COOKIE_SIGNING_KEY]: process.env[ENV_COOKIE_SIGNING_KEY] ?? FAKE_COOKIE_SIGNING_KEY,
     [ENV_COOKIE_NAME_PREFIX]: process.env[ENV_COOKIE_NAME_PREFIX] ?? FAKE_COOKIE_NAME_PREFIX
@@ -299,11 +308,11 @@ export function fakeTrellisApi(): FakeTrellisApi {
     },
 
     runAs(user, fn) {
-      return runInDeployment(AUTH_MODE_AUTHENTICATED, signedInRequest(user), fn)
+      return runInDeployment(AUTH_MODE_AUTHENTICATED, sessionCookie(user), fn)
     },
 
     runAnonymously(fn) {
-      return runInDeployment(AUTH_MODE_ANONYMOUS, new Request(FAKE_APP_URL), fn)
+      return runInDeployment(AUTH_MODE_ANONYMOUS, undefined, fn)
     },
 
     uninstall() {
@@ -378,8 +387,8 @@ async function answer(
   return Response.json(spec.encode ? spec.encode(outcome) : { data: outcome })
 }
 
-// A request with auth cookie.
-function signedInRequest(user: FakeUser): Request {
+// The session cookie that the SDK sets when `user` signs in.
+function sessionCookie(user: FakeUser): string {
   const signedInAt = (user.signedInAt ?? new Date()).getTime()
   const session: SessionCookie = {
     accessToken: FAKE_ACCESS_TOKEN,
@@ -396,7 +405,7 @@ function signedInRequest(user: FakeUser): Request {
     value: session,
     maxAgeSeconds: SESSION_MAX_AGE_SECONDS
   }).split(";")
-  return new Request(FAKE_APP_URL, { headers: { cookie: cookie! } })
+  return cookie!
 }
 
 function operation(name: FakeOperationName): OperationSpec<FakeOperation<unknown, unknown, string>> {
@@ -444,10 +453,17 @@ function failureResponse(name: FakeOperationName, failed: Failure<string>): Resp
   )
 }
 
-// Sets the deployment's auth mode while `fn` runs, and puts `request` where
-// the SDK expects to see "current request".
-function runInDeployment<T>(mode: AuthMode, request: Request, fn: () => T): T {
-  const restore = setEnv({ [ENV_AUTH_MODE]: mode })
+// Sets the deployment's auth mode while `fn` runs, and signs in with `session`,
+// if any, both the request that the SDK sees as current inside `fn` and every
+// browser that opens the app.
+function runInDeployment<T>(mode: AuthMode, session: string | undefined, fn: () => T): T {
+  const restoreEnv = setEnv({ [ENV_AUTH_MODE]: mode })
+  const restoreBrowserSession = setBrowserSession(session)
+  const restore = () => {
+    restoreBrowserSession()
+    restoreEnv()
+  }
+  const request = new Request(FAKE_APP_URL, { headers: session ? { cookie: session } : {} })
   let result: T
   try {
     result = runWithRequest({ request }, fn)

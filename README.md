@@ -650,6 +650,15 @@ excludes.
 tests. It answers the HTTP requests the SDK makes, so the app's calls run
 through the real SDK code, and it records each call.
 
+Vitest needs its own `vitest.config.ts`, which it reads instead of
+`vite.config.ts`. Leave the `reactRouter()` plugin out of it, and don't import
+`vite.config.ts` into it (like `mergeConfig(viteConfig, …)`). On Vite 6 and
+later, a config with `reactRouter()` makes Vitest run the tests with Node's
+`module` condition. Node then loads the bundler builds of some packages, such as
+the AWS SDK's, and importing this SDK fails with "Cannot find module
+…/dist-es/…". Add any other plugin that the tests need (such as the `~/` import
+resolver) in apps that use them.
+
 ```ts
 import { afterEach, beforeEach, expect, it } from "vitest"
 import { failure, fakeTrellisApi, type FakeTrellisApi } from "@collegevine/trellis-app-sdk/testing"
@@ -736,6 +745,83 @@ it("saves the note", async () => {
   reads Postgres from the app's `node_modules`, so the app can't be in a
   directory that only root can open, such as `/root`.
 
+### Browser tests
+
+`startAppServer()` starts the app's server inside the test process, so a test
+can drive the app in a browser with Playwright. The web server runs in the same
+process and worker as the test, so all mocks and fakes work as expected.
+Chromium browser is already available in both CI and agent sandbox. Use
+`launchBrowser()` to launch it. Install Playwright without its browsers:
+
+```bash
+npm install --save-dev playwright-core
+```
+
+```ts
+import type { Browser } from "playwright-core"
+import { afterAll, afterEach, beforeAll, beforeEach, it } from "vitest"
+import {
+  fakeTrellisApi,
+  launchBrowser,
+  startAppServer,
+  type AppServer,
+  type FakeTrellisApi
+} from "@collegevine/trellis-app-sdk/testing"
+
+let app: AppServer
+let browser: Browser
+beforeAll(async () => {
+  app = await startAppServer()
+  browser = await launchBrowser()
+}, 60_000)
+afterAll(async () => {
+  await browser?.close()
+  await app?.stop()
+})
+
+let trellis: FakeTrellisApi
+beforeEach(() => {
+  trellis = fakeTrellisApi()
+})
+afterEach(() => trellis.uninstall())
+
+it("greets the hobbit who signed the guest book", { timeout: 30_000 }, async () => {
+  await trellis.runAs({ subjectType: "constituent", name: "Bilbo Baggins" }, async () => {
+    const page = await browser.newPage()
+
+    await page.goto(`${app.url}/guest-book`)
+    await page.getByLabel("Message").fill("There and back again")
+    await page.getByRole("button", { name: "Sign" }).click()
+
+    await page.getByText("Thank you, Bilbo Baggins").waitFor()
+    await page.close()
+  })
+})
+```
+
+- Start one server per test file, and stop it after the file's tests. Starting
+  the server and the browser takes about a second, and so does each browser
+  test. Test most behavior and edge cases by calling loaders and actions
+  directly, and keep browser tests for what needs a browser: the page running in
+  it, forms, navigation, and what users see after they act.
+- Write at least one integration browser "smoke test" - a test that loads the
+  app and pokes around a little to make sure nothing major is broken, without
+  testing every single feature and edge case.
+- Pages in the browser from `launchBrowser()` wait at most 10 seconds for an
+  element, a navigation, or anything else, instead of Playwright's usual 30.
+  Give a step that is slow on purpose its own longer timeout, such as
+  `waitFor({ timeout: 30_000 })`.
+- Inside `trellis.runAs(user, fn)`, every browser that opens the app is signed
+  in as `user`. A browser's requests after `runAs` exits are no longer signed
+  in, so do everything that needs `user` inside the block. Tests that need two
+  users have to take turns, with one `runAs` for each. Outside `runAs` the
+  deployment is anonymous.
+- Start the test database before the server. The server loads the app's
+  server code when it starts, and code that runs when a module loads sees only
+  the environment that exists at that time.
+- The server builds the app with the `reactRouter()` plugin from the app's
+  `vite.config.ts`, so that file has to register it even while Vitest runs.
+
 ## Development
 
 ```bash
@@ -743,6 +829,10 @@ npm install
 npm test
 npm run build
 ```
+
+`npm run test:app-server` builds the SDK and drives the app in `e2e/app` in a
+browser through `startAppServer` and `launchBrowser`. It needs Google Chrome or
+Playwright's Chromium (`npx playwright-core install chromium`).
 
 Every push to `main` publishes a new version to the Apps registry (our private
 npm registry), and moves its `latest` tag (see `scripts/publish.sh`). The patch
