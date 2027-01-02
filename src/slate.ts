@@ -26,11 +26,17 @@ export interface SlateQueryResult<TRow = unknown[]> {
  * side; mutations are rejected.
  *
  * @param query - The SQL to run.
- * @throws {@link TrellisAppApiError} whose `body.error` is one of:
- * `slate_not_configured` (422, no agent or no Slate credential),
- * `slate_timeout` (504), `slate_sql_error` (400, bad SQL or unknown column),
- * `slate_connection_error` (502), `slate_unsupported_cluster` (422, the
- * school's Slate is on a cluster the platform cannot query).
+ * @throws {@link TrellisAppApiError} with status:
+ * - 400 `bad_request`: `query` is blank.
+ * - 400 `slate_sql_error`: bad SQL or an unknown column.
+ * - 403 `forbidden`: the signed-in user has no role at the school.
+ * - 422 `slate_not_configured`: the App's agent has no product, or its product
+ *   has no Slate credential.
+ * - 422 `slate_unsupported_cluster`: the school's Slate is on a cluster the
+ *   platform cannot query.
+ * - 502 `slate_connection_error`: the platform couldn't connect to Slate.
+ * - 503 `service_unavailable`: the platform can't check permissions right now.
+ * - 504 `slate_timeout`: Slate took too long to answer.
  *
  * @example
  * ```ts

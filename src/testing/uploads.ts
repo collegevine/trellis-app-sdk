@@ -5,7 +5,13 @@ export interface UploadOperations {
   uploadFile: FakeOperation<
     { data: Uint8Array; contentType: string; filename: string },
     UploadResult,
-    "unsupported_file_type" | "file_too_large" | "invalid_file" | "bad_request"
+    | "unsupported_file_type"
+    | "file_too_large"
+    | "invalid_file"
+    | "bad_request"
+    | "forbidden"
+    | "validation_error"
+    | "service_unavailable"
   >
 }
 
@@ -18,7 +24,16 @@ export const UPLOAD_OPERATIONS: OperationSpecs<UploadOperations> = {
       contentType,
       filename: query.filename!
     }),
-    errors: { bad_request: 400, invalid_file: 400, unsupported_file_type: 400, file_too_large: 400 }
+    errors: {
+      bad_request: 400,
+      invalid_file: 400,
+      unsupported_file_type: 400,
+      file_too_large: 400,
+      forbidden: 403,
+      validation_error: 422,
+      service_unavailable: 503
+    },
+    sendsFile: true
   }
 }
 

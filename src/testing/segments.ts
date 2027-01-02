@@ -10,10 +10,10 @@ export interface SegmentOperations {
     CreateSegmentFromEmailsInput,
     CreatedSegment,
     | "bad_request"
-    | "unauthorized"
     | "forbidden"
     | "conflict"
     | "unprocessable_entity"
+    | "validation_error"
     | "service_unavailable"
   >
 }
@@ -28,10 +28,10 @@ export const SEGMENT_OPERATIONS: OperationSpecs<SegmentOperations> = {
     },
     errors: {
       bad_request: 400,
-      unauthorized: 401,
       forbidden: 403,
       conflict: 409,
       unprocessable_entity: 422,
+      validation_error: 422,
       service_unavailable: 503
     }
   }

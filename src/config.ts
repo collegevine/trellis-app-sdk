@@ -15,7 +15,8 @@ let configValues: Promise<Record<string, string>> | undefined
  * cached, so the next call tries again. A key the app was never deployed with
  * is absent, so read defensively (`(await getAppConfig()).PROGRAM ?? fallback`).
  *
- * @throws {@link TrellisAppApiError} when the platform cannot be reached.
+ * @throws {@link TrellisAppApiError} only for the failures that any call can
+ * get.
  */
 export function getAppConfig(): Promise<Record<string, string>> {
   configValues ??= request<Record<string, string>>(CONFIG_VALUES_PATH, {

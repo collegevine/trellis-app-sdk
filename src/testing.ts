@@ -33,7 +33,6 @@ import {
 } from "./testing/operations.js"
 
 export type { FakeOperation } from "./testing/http.js"
-export type { MissionErrorCode } from "./testing/missions.js"
 export type { FakeOperationName, FakeOperations } from "./testing/operations.js"
 export { startAppServer, type AppServer } from "./testing/app-server.js"
 export { launchBrowser } from "./testing/browser.js"
@@ -50,6 +49,22 @@ const FAKE_DEPLOYMENT_SECRET = "tas_fake-deployment-secret"
 const FAKE_ACCESS_TOKEN = "tau_fake-access-token"
 const FAKE_COOKIE_SIGNING_KEY = "fa4e".repeat(16)
 const FAKE_COOKIE_NAME_PREFIX = "fake-app"
+
+// The failures that any SDK function can get, so the functions' own specs
+// leave them out.
+const COMMON_ERRORS: Record<CommonErrorCode, number> = { unauthorized: 401, internal_error: 500 }
+
+// The status with which the relay refuses a request body over limit.
+const BODY_TOO_LARGE_HTTP_STATUS = 413
+
+// The relay in front of the Trellis API is a stock nginx, which sometimes
+// returns built-in error pages.
+const GATEWAY_REASONS: Record<GatewayStatus, string> = {
+  413: "Request Entity Too Large",
+  502: "Bad Gateway",
+  503: "Service Temporarily Unavailable",
+  504: "Gateway Time-out"
+}
 
 /** A user to sign in as with {@link FakeTrellisApi.runAs}. */
 export interface FakeUser {
@@ -82,12 +97,28 @@ export interface FakeFailure<Code extends string> {
   readonly details?: unknown
 }
 
-/** A result of calling the SDK function `Name` - either its return value or a
- * {@link failure} for it to throw.
+/**
+ * The codes of the failures common to all SDK functions: `unauthorized` (401)
+ * when the signed-in user's token or the app's credentials are invalid or
+ * expired, and `internal_error` (500) when the platform fails unexpectedly.
+ */
+export type CommonErrorCode = "unauthorized" | "internal_error"
+
+/** The statuses of a {@link gatewayFailure}. */
+export type GatewayStatus = 413 | 502 | 503 | 504
+
+/** A response from the proxy in front of the Trellis API, made by {@link gatewayFailure}. */
+export interface FakeGatewayFailure {
+  readonly status: GatewayStatus
+}
+
+/** A result of calling the SDK function `Name`: its return value, or a
+ * {@link failure} or {@link gatewayFailure} for it to throw.
  */
 export type FakeOutcome<Name extends FakeOperationName> =
   | FakeOperations[Name]["result"]
-  | FakeFailure<FakeOperations[Name]["code"]>
+  | FakeFailure<FakeOperations[Name]["code"] | CommonErrorCode>
+  | FakeGatewayFailure
 
 /**
  * Ways to mock an operation: either provide a constant result or provide a
@@ -191,6 +222,10 @@ class Failure<Code extends string> implements FakeFailure<Code> {
   ) {}
 }
 
+class GatewayFailure implements FakeGatewayFailure {
+  constructor(readonly status: GatewayStatus) {}
+}
+
 type Handler = (call: unknown) => unknown
 
 interface RecordedCall {
@@ -292,6 +327,7 @@ export function fakeTrellisApi(): FakeTrellisApi {
     respond(name, response) {
       operation(name) // Just for operation name validation side-effect.
       if (response instanceof Failure) statusOf(name, response) // Just for failure status validation side-effect.
+      if (response instanceof GatewayFailure) checkGatewayFailure(name, response)
 
       // Special case: `getAppConfig` caches API return, so subsequent calls
       // will keep returning the same thing if we didn't clear the cache.
@@ -332,9 +368,10 @@ export function fakeTrellisApi(): FakeTrellisApi {
  * A failed response for {@link FakeTrellisApi.respond}. The SDK function
  * throws it as a `TrellisAppApiError` whose `body` is
  * `{ error: code, message, details }`, and whose `status` is the one the
- * function documents for `code`. `respond` takes only codes the function
- * documents. For a code documented with several statuses, such as
- * `functions_error`, pick one with `status`.
+ * function documents for `code`. `respond` takes only the codes that the
+ * function documents, and the {@link CommonErrorCode}s common to all functions.
+ * For a code documented with several statuses, such as `functions_error`, pick
+ * one with `status`.
  *
  * @example
  * ```ts
@@ -351,6 +388,22 @@ export function failure<Code extends string>(
 ): FakeFailure<Code> {
   const { status, message = `${code} from the fake Trellis API`, details } = options
   return new Failure(code, status, message, details)
+}
+
+/**
+ * A response for {@link FakeTrellisApi.respond} that the proxy in front of the
+ * Trellis API sends when API is unreachable for some reason: 502 or 503 when
+ * the platform is down, and 504 when it takes too long to answer. Any SDK
+ * function can get those. The functions that send a file, such as
+ * `writeExport`, can also get 413 for a file over 25MB.
+ *
+ * @example
+ * ```ts
+ * trellis.respond("queryTinybirdPipe", gatewayFailure(504))
+ * ```
+ */
+export function gatewayFailure(status: GatewayStatus): FakeGatewayFailure {
+  return new GatewayFailure(status)
 }
 
 async function answer(
@@ -384,6 +437,7 @@ async function answer(
 
   const outcome = typeof response === "function" ? await (response as Handler)(call) : response
   if (outcome instanceof Failure) return failureResponse(found.name, outcome)
+  if (outcome instanceof GatewayFailure) return gatewayResponse(found.name, outcome)
   return Response.json(spec.encode ? spec.encode(outcome) : { data: outcome })
 }
 
@@ -418,7 +472,10 @@ function operation(name: FakeOperationName): OperationSpec<FakeOperation<unknown
 // The HTTP status for a mocked API failure. Validates that the failure matches
 // one of the operation's documented failures.
 function statusOf(name: FakeOperationName, failed: Failure<string>): number {
-  const errors: Record<string, number | readonly number[] | undefined> = operation(name).errors
+  const errors: Record<string, number | readonly number[] | undefined> = {
+    ...COMMON_ERRORS,
+    ...operation(name).errors
+  }
   const documented = errors[failed.code]
   if (documented === undefined) {
     const codes = Object.keys(errors).join(", ") || "none"
@@ -451,6 +508,31 @@ function failureResponse(name: FakeOperationName, failed: Failure<string>): Resp
     },
     { status: statusOf(name, failed) }
   )
+}
+
+function checkGatewayFailure(name: FakeOperationName, failed: GatewayFailure): void {
+  if (failed.status === BODY_TOO_LARGE_HTTP_STATUS && !operation(name).sendsFile) {
+    throw new Error(
+      `Invalid failure mock: ${name} sends no file, so the proxy never refuses its request as too large (413).`
+    )
+  }
+}
+
+function gatewayResponse(name: FakeOperationName, failed: GatewayFailure): Response {
+  checkGatewayFailure(name, failed)
+  const { status } = failed
+  const title = `${status} ${GATEWAY_REASONS[status]}`
+  const page = [
+    "<html>",
+    `<head><title>${title}</title></head>`,
+    "<body>",
+    `<center><h1>${title}</h1></center>`,
+    "<hr><center>nginx</center>",
+    "</body>",
+    "</html>",
+    ""
+  ].join("\r\n")
+  return new Response(page, { status, headers: { "Content-Type": "text/html" } })
 }
 
 // Sets the deployment's auth mode while `fn` runs, and signs in with `session`,

@@ -125,10 +125,14 @@ const OPERATION = "Tasks"
  *
  * @param agentId - An agent of the App's school.
  * @param options - `limit` and `offset`.
- * @throws {@link TrellisAppApiError} whose `body.error` is one of:
- * `unauthorized` (401, no session or a rejected one), `forbidden` (403,
- * anonymous deployment, not an operator, no product, or agent not accessible),
- * `not_found` (404), `service_error` (422).
+ * @throws {@link TrellisAppApiError} with status:
+ * - 400 `bad_request`: `limit` or `offset` is not a whole number.
+ * - 403 `forbidden`: anonymous deployment, not an operator, an operator with no
+ *   role at the school, or an agent outside the App's scope or hidden from the
+ *   operator.
+ * - 404 `not_found`: no such agent.
+ * - 422 `service_error`: the platform failed to list the tasks.
+ * - 503 `service_unavailable`: the platform can't check permissions right now.
  *
  * @example
  * ```ts
@@ -151,9 +155,17 @@ export async function listTasks(
  * Create a draft task for an agent. Server-only. Requires write access.
  * Publish it with {@link publishTask}.
  *
- * @throws {@link TrellisAppApiError} whose `body.error` is one of:
- * `bad_request` (400), `unauthorized` (401), `forbidden` (403), `not_found`
- * (404), `validation_error` (422).
+ * @throws {@link TrellisAppApiError} with status:
+ * - 400 `bad_request`: `title` or `instructionText` is missing, or a field has
+ *   a value of the wrong type.
+ * - 403 `forbidden`: anonymous deployment, not an operator, an operator below
+ *   the `user` role, an agent outside the App's scope or hidden from the
+ *   operator, an agent that a project manages, or a filter that uses a
+ *   property the operator or the App can't read.
+ * - 404 `not_found`: no such agent.
+ * - 422 `validation_error`: a field is invalid, such as a blank title, a start
+ *   time in the past, or an end time less than an hour after the start.
+ * - 503 `service_unavailable`: the platform can't check permissions right now.
  *
  * @example
  * ```ts
@@ -178,8 +190,14 @@ export async function createTask(
 /**
  * Get a task at its current version, or at `options.version`. Server-only.
  *
- * @throws {@link TrellisAppApiError} whose `body.error` is one of:
- * `unauthorized` (401), `forbidden` (403), `not_found` (404).
+ * @throws {@link TrellisAppApiError} with status:
+ * - 400 `bad_request`: `taskId` or `options.version` is not a whole number.
+ * - 403 `forbidden`: anonymous deployment, not an operator, an operator with no
+ *   role at the school, an agent outside the App's scope or hidden from the
+ *   operator, or a task whose filters use a property the operator or the App
+ *   can't read.
+ * - 404 `not_found`: no such agent, task, or version.
+ * - 503 `service_unavailable`: the platform can't check permissions right now.
  */
 export async function getTask(
   agentId: number,
@@ -196,10 +214,18 @@ export async function getTask(
  * Change a task, creating a new version. Server-only. Requires write access.
  * Fields left out are unchanged; `endTime: null` clears the end time.
  *
- * @throws {@link TrellisAppApiError} whose `body.error` is one of:
- * `unauthorized` (401), `forbidden` (403), `not_found` (404), `mission_task`
- * (409, the task runs a mission; change it through the Missions functions),
- * `validation_error` (422).
+ * @throws {@link TrellisAppApiError} with status:
+ * - 400 `bad_request`: `taskId` is not a whole number.
+ * - 403 `forbidden`: anonymous deployment, not an operator, an operator below
+ *   the `user` role, an agent outside the App's scope or hidden from the
+ *   operator, an agent that a project manages, or task filters, old or new,
+ *   that use a property the operator or the App can't read.
+ * - 404 `not_found`: no such agent or task.
+ * - 409 `mission_task`: the task runs a mission; change it through the
+ *   Missions functions.
+ * - 422 `validation_error`: an invalid change, such as a blank title, a task
+ *   that was cancelled or has started, or a schedule its rollout doesn't fit.
+ * - 503 `service_unavailable`: the platform can't check permissions right now.
  */
 export async function updateTask(
   agentId: number,
@@ -216,9 +242,17 @@ export async function updateTask(
 /**
  * Publish a task's draft version. Server-only. Requires write access.
  *
- * @throws {@link TrellisAppApiError} whose `body.error` is one of:
- * `unauthorized` (401), `forbidden` (403), `not_found` (404), `mission_task`
- * (409), `validation_error` (422).
+ * @throws {@link TrellisAppApiError} with status:
+ * - 400 `bad_request`: `taskId` is not a whole number.
+ * - 403 `forbidden`: anonymous deployment, not an operator, an operator below
+ *   the `user` role, an agent outside the App's scope or hidden from the
+ *   operator, an agent that a project manages, or task filters that use a
+ *   property the operator or the App can't read.
+ * - 404 `not_found`: no such agent or task.
+ * - 409 `mission_task`: the task runs a mission.
+ * - 422 `validation_error`: the task has no draft, or its schedule doesn't fit,
+ *   such as an end time less than an hour away.
+ * - 503 `service_unavailable`: the platform can't check permissions right now.
  */
 export async function publishTask(agentId: number, taskId: number): Promise<Task> {
   requireAuthenticatedMode(OPERATION)
@@ -228,9 +262,17 @@ export async function publishTask(agentId: number, taskId: number): Promise<Task
 /**
  * Cancel a task. Server-only. Requires write access.
  *
- * @throws {@link TrellisAppApiError} whose `body.error` is one of:
- * `unauthorized` (401), `forbidden` (403), `not_found` (404), `mission_task`
- * (409), `validation_error` (422).
+ * @throws {@link TrellisAppApiError} with status:
+ * - 400 `bad_request`: `taskId` is not a whole number.
+ * - 403 `forbidden`: anonymous deployment, not an operator, an operator below
+ *   the `user` role, an agent outside the App's scope or hidden from the
+ *   operator, an agent that a project manages, or task filters that use a
+ *   property the operator or the App can't read.
+ * - 404 `not_found`: no such agent or task.
+ * - 409 `mission_task`: the task runs a mission.
+ * - 422 `validation_error`: the task is neither a draft nor active, such as one
+ *   already cancelled or expired.
+ * - 503 `service_unavailable`: the platform can't check permissions right now.
  */
 export async function cancelTask(agentId: number, taskId: number): Promise<Task> {
   requireAuthenticatedMode(OPERATION)

@@ -62,14 +62,20 @@ export interface OntologyQuery {
  * permissions grant is not queryable and comes back as `ontology_forbidden`.
  *
  * @param query - The data schema, SQL, and optional row cap.
- * @throws {@link TrellisAppApiError} whose `body.error` is one of:
- * `ontology_sql_error` (400, malformed or rejected SQL), `ontology_forbidden`
- * (403, the query asked for data the acting principal's permissions do not
- * cover; `body.details.code` carries the upstream reason code),
- * `ontology_not_configured` (422, the school has no ontology set up),
- * `ontology_provisioning` (409, the school's ontology views are still being
- * built), `ontology_timeout` (504), `ontology_unavailable` (500, the ontology
- * service could not be reached).
+ * @throws {@link TrellisAppApiError} with status:
+ * - 400 `bad_request`: `sql` is blank, `dataSchema` is not an identifier, or
+ *   `maxRows` is not a whole number of at least 1.
+ * - 400 `ontology_sql_error`: malformed or rejected SQL.
+ * - 403 `forbidden`: the signed-in user has no role at the school.
+ * - 403 `ontology_forbidden`: the query asked for data the acting principal's
+ *   permissions do not cover; `body.details.code` carries the upstream reason
+ *   code.
+ * - 409 `ontology_provisioning`: the school's ontology views are still being
+ *   built.
+ * - 422 `ontology_not_configured`: the school has no ontology set up.
+ * - 500 `ontology_unavailable`: the ontology service could not be reached.
+ * - 503 `service_unavailable`: the platform can't check permissions right now.
+ * - 504 `ontology_timeout`: the query took more than 25 seconds.
  *
  * @example
  * ```ts
@@ -159,12 +165,19 @@ export interface ActionReceipt {
  * not retry submissions. Reuse `idempotencyKey` after a timeout or lost
  * response because the submission may already have occurred.
  *
- * @throws {@link TrellisAppApiError} whose `body.error` is one of:
- * `bad_request` (400, malformed request), `unauthorized` (401, rejected
- * token), `forbidden` (403, anonymous deployment), `not_found` (404,
- * constituent not in the App's school), `actions_error` (400, 403, 404, 409,
- * or 422; `body.details.code` carries the reason), `actions_unavailable`
- * (500), `actions_timeout` (504). Network failures pass through unchanged.
+ * @throws {@link TrellisAppApiError} with status:
+ * - 400 `bad_request`: malformed request.
+ * - 400, 403, 404, 409, or 422 `actions_error`: the Action service refused the
+ *   submission; `body.details.code` carries the reason.
+ * - 403 `forbidden`: anonymous deployment, or the signed-in user has no role at
+ *   the school.
+ * - 404 `not_found`: constituent not in the App's school.
+ * - 500 `actions_unavailable`: the Action service failed or could not be
+ *   reached.
+ * - 503 `service_unavailable`: the platform can't check permissions right now.
+ * - 504 `actions_timeout`: the Action service took more than 20 seconds.
+ *
+ * Network failures pass through unchanged.
  *
  * @example
  * ```ts
@@ -270,17 +283,21 @@ export interface FunctionEvaluation<TResult = unknown> {
  * @typeParam TResult - The expected shape of `result`; not checked at runtime.
  * @param evaluation - The function to evaluate, its subject and optional
  * hypotheticals, and the constituent for staff sessions.
- * @throws {@link TrellisAppApiError} whose `body.error` is one of:
- * `bad_request` (400, malformed request, or a staff session without
- * `constituentId`), `unauthorized` (401, rejected token), `forbidden` (403,
- * anonymous deployment), `not_found` (404, constituent not in the App's school),
- * `functions_error` (400, 403, 404, 409, or 422), `functions_unavailable`
- * (500), `functions_timeout` (504). For `functions_error`, `body.details.code`
- * carries the reason, e.g. `FUNCTION_HYPOTHETICALS_INVALID` (422, a
- * hypothetical names an undeclared argument or has the wrong type),
- * `FUNCTION_APPROVAL_REQUIRED` (403), or `SUBJECT_NOT_FOUND` (404, missing or
- * hidden from the App). A request with no session cookie throws 401 with a
- * null `body`.
+ * @throws {@link TrellisAppApiError} with status:
+ * - 400 `bad_request`: malformed request, or a staff session without
+ *   `constituentId`.
+ * - 400, 403, 404, 409, or 422 `functions_error`: the Function service refused
+ *   the evaluation. `body.details.code` carries the reason, e.g.
+ *   `FUNCTION_HYPOTHETICALS_INVALID` (422, a hypothetical names an undeclared
+ *   argument or has the wrong type), `FUNCTION_APPROVAL_REQUIRED` (403), or
+ *   `SUBJECT_NOT_FOUND` (404, missing or hidden from the App).
+ * - 403 `forbidden`: anonymous deployment, or the signed-in user has no role at
+ *   the school.
+ * - 404 `not_found`: constituent not in the App's school.
+ * - 500 `functions_unavailable`: the Function service failed or could not be
+ *   reached.
+ * - 503 `service_unavailable`: the platform can't check permissions right now.
+ * - 504 `functions_timeout`: the Function service took more than 20 seconds.
  *
  * @example
  * ```ts

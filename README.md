@@ -637,6 +637,16 @@ try {
 }
 ```
 
+Besides the failures that each function documents, any call can get:
+
+- 401 `unauthorized`, when the signed-in user's token or the app's credentials
+  are invalid or expired.
+- 500 `internal_error`, when the platform fails unexpectedly.
+- 502, 503, or 504 from the proxy in front of the platform, when the platform is
+  down or takes too long to answer. In that case, `body` will be the text of
+  HTML error page, not a JSON object. Functions that send a file also get 413
+  from the proxy for a file over 25MB.
+
 In authenticated mode, a 401 from the SDK with no body indicates the
 session cookie was missing or expired; the middleware should have
 redirected the user to `/api/trellis-auth/login` before the API call
@@ -684,10 +694,15 @@ it("summarizes the student", async () => {
   sets the environment the SDK reads. `uninstall()` puts both back. One fake
   can be installed at a time.
 - `respond(name, response)` sets how the fake answers the SDK function `name`:
-  with what the function resolves to, with `failure(code)`, or with a function
-  that is given each call. A call with no response throws an error naming the
-  function. `failure` takes only the codes that function documents, and sends
+  with what the function resolves to, with `failure(code)`, with
+  `gatewayFailure(status)`, or with a function that produces the response based
+  on the call. A call with no response throws.
+- `failure` takes only the codes that the function documents, plus
+  `unauthorized` and `internal_error`, which any function can get, and sends
   the status documented for the code.
+- `gatewayFailure` mimics response of the proxy in front of the platform: 502 or
+  503 when the platform is down, and 504 when it's too slow. Functions that send
+  a file can also get 413, for a file over 25MB.
 - `calls(name)` lists the calls to `name`, recorded as the arguments the app
   passed.
 - `runAs(user, fn)` runs `fn` with a signed-in HQ user, school user, or

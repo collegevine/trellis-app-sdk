@@ -72,11 +72,16 @@ function sanitizeFilename(filename: string): string {
  *
  * The URL expires in five minutes, so treat it as per-render output rather
  * than something to store. Keys are only valid for the app that created them.
+ * The platform doesn't check that a file is stored under the key, so an
+ * app's key with nothing stored under it still gets a URL, which fails when
+ * the browser opens it.
  *
  * @param s3Key - The key `uploadFile` returned for the file.
- * @throws {@link TrellisAppApiError} whose `body.error` is one of:
- * `file_not_found` (404, the key belongs to another app),
- * `bad_request` (400, no key supplied).
+ * @throws {@link TrellisAppApiError} with status:
+ * - 400 `bad_request`: no key supplied.
+ * - 403 `forbidden`: the signed-in user has no role at the school.
+ * - 404 `file_not_found`: the key belongs to another app.
+ * - 503 `service_unavailable`: the platform can't check permissions right now.
  *
  * @example
  * ```ts
@@ -115,11 +120,15 @@ export async function fileUrl(s3Key: string): Promise<string> {
  * @param s3Key - The key `uploadFile` returned for the file.
  * @param filename - Name to carry into inference; required, and passed to the
  * model as the document title for PDFs.
- * @throws {@link TrellisAppApiError} whose `body.error` is one of:
- * `file_not_found` (404, the key belongs to another app, or nothing is stored
- * under it), `file_too_large` (400, over the 20MB cap),
- * `unsupported_file_type` (400, the bytes are not an accepted type),
- * `bad_request` (400, no key or filename supplied).
+ * @throws {@link TrellisAppApiError} with status:
+ * - 400 `bad_request`: no key or filename supplied.
+ * - 400 `file_too_large`: the file is over the 20MB cap.
+ * - 400 `unsupported_file_type`: the bytes are not an accepted type.
+ * - 403 `forbidden`: the signed-in user has no role at the school.
+ * - 404 `file_not_found`: the key belongs to another app, or nothing is stored
+ *   under it.
+ * - 422 `validation_error`: `filename` is only whitespace.
+ * - 503 `service_unavailable`: the platform can't check permissions right now.
  *
  * @example
  * ```ts

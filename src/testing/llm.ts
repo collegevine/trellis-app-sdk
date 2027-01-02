@@ -11,6 +11,8 @@ export interface LlmOperations {
     | "file_too_large"
     | "llm_rate_limited"
     | "llm_error"
+    | "forbidden"
+    | "service_unavailable"
   >
 }
 
@@ -27,8 +29,10 @@ export const LLM_OPERATIONS: OperationSpecs<LlmOperations> = {
       input_too_large: 400,
       upload_not_found: 400,
       file_too_large: 400,
+      forbidden: 403,
       llm_rate_limited: 429,
-      llm_error: 500
+      llm_error: 500,
+      service_unavailable: 503
     }
   }
 }

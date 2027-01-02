@@ -61,9 +61,14 @@ export interface TinybirdResponse<TRow = Record<string, unknown>> {
  *
  * @param pipe - The pipe name to query.
  * @param params - Query parameters; `null`/`undefined` values are omitted.
- * @throws {@link TrellisAppApiError} whose `body.error` is one of:
- * `bad_request` (400, a pipe apps may not query), `tinybird_error` (400,
- * Tinybird rejected the query; `body.message` holds Tinybird's errors).
+ * @throws {@link TrellisAppApiError} with status:
+ * - 400 `bad_request`: `pipe` is not one that apps may query, or `params` has
+ *   a `pipe` key.
+ * - 400 `tinybird_error`: Tinybird rejected the query or failed to run it;
+ *   `body.message` holds Tinybird's errors.
+ * - 403 `forbidden`: the signed-in user has no role at the school.
+ * - 404 `not_found`: `pipe` is empty.
+ * - 503 `service_unavailable`: the platform can't check permissions right now.
  *
  * @example
  * ```ts

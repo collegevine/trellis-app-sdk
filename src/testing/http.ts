@@ -4,7 +4,8 @@ import { withoutUndefined } from "../http.js"
  * What the fake knows about one SDK function, as types: `call` is how it
  * records a call to the function for subsequent inspection by the test code.
  * `result` is the mocked response that the test code provides when it mocks a
- * call. `code` is the possible error codes.
+ * call. `code` is the error codes that the function documents, besides the
+ * ones that any function can get.
  */
 export interface FakeOperation<Call, Result, Code extends string> {
   call: Call
@@ -59,6 +60,13 @@ export interface OperationSpec<Op extends FakeOperation<unknown, unknown, string
 
   /** The status of each documented error code, or the statuses it may have. */
   errors: Record<Op["code"], number | readonly number[]>
+
+  /**
+   * Whether the function sends a file as the request body. The proxy in front
+   * of the Trellis API refuses a body over 25MB with 413, before the API sees
+   * it.
+   */
+  sendsFile?: true
 }
 
 /** How the fake serves each SDK function in `Ops`. */

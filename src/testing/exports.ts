@@ -19,18 +19,28 @@ export interface ExportOperations {
   writeExport: FakeOperation<
     { path: string; body: Uint8Array; contentType: string; expiresAt?: Date },
     ExportedFile,
-    "invalid_path" | "invalid_expires_at" | "file_too_large"
+    "invalid_path" | "invalid_expires_at" | "file_too_large" | "forbidden" | "service_unavailable"
   >
   exportUserUpload: FakeOperation<
     { s3Key: string; path: string; expiresAt?: Date },
     ExportedFile,
-    "file_not_found" | "bad_request" | "invalid_path" | "invalid_expires_at" | "file_too_large"
+    | "file_not_found"
+    | "bad_request"
+    | "invalid_path"
+    | "invalid_expires_at"
+    | "file_too_large"
+    | "forbidden"
+    | "service_unavailable"
   >
-  deleteExports: FakeOperation<ExportTarget, number, "invalid_path" | "invalid_prefix">
+  deleteExports: FakeOperation<
+    ExportTarget,
+    number,
+    "invalid_path" | "invalid_prefix" | "forbidden" | "service_unavailable"
+  >
   setExportExpiration: FakeOperation<
     { target: ExportTarget; expiresAt: Date },
     number,
-    "invalid_path" | "invalid_prefix" | "invalid_expires_at"
+    "invalid_path" | "invalid_prefix" | "invalid_expires_at" | "forbidden" | "service_unavailable"
   >
 }
 
@@ -45,7 +55,14 @@ export const EXPORT_OPERATIONS: OperationSpecs<ExportOperations> = {
         contentType,
         expiresAt: decodeDate(query.expires_at)
       }),
-    errors: { invalid_path: 400, invalid_expires_at: 400, file_too_large: 400 }
+    errors: {
+      invalid_path: 400,
+      invalid_expires_at: 400,
+      file_too_large: 400,
+      forbidden: 403,
+      service_unavailable: 503
+    },
+    sendsFile: true
   },
   exportUserUpload: {
     method: "POST",
@@ -59,7 +76,9 @@ export const EXPORT_OPERATIONS: OperationSpecs<ExportOperations> = {
       invalid_path: 400,
       invalid_expires_at: 400,
       file_too_large: 400,
-      file_not_found: 404
+      forbidden: 403,
+      file_not_found: 404,
+      service_unavailable: 503
     }
   },
   deleteExports: {
@@ -67,7 +86,7 @@ export const EXPORT_OPERATIONS: OperationSpecs<ExportOperations> = {
     path: "apps-runtime/exports",
     decode: ({ query }) => exportTarget(query),
     encode: (deletedCount) => ({ data: { deleted_count: deletedCount } }),
-    errors: { invalid_path: 400, invalid_prefix: 400 }
+    errors: { invalid_path: 400, invalid_prefix: 400, forbidden: 403, service_unavailable: 503 }
   },
   setExportExpiration: {
     method: "POST",
@@ -77,7 +96,13 @@ export const EXPORT_OPERATIONS: OperationSpecs<ExportOperations> = {
       return { target: exportTarget(body), expiresAt: new Date(body.expires_at) }
     },
     encode: (updatedCount) => ({ data: { updated_count: updatedCount } }),
-    errors: { invalid_path: 400, invalid_prefix: 400, invalid_expires_at: 400 }
+    errors: {
+      invalid_path: 400,
+      invalid_prefix: 400,
+      invalid_expires_at: 400,
+      forbidden: 403,
+      service_unavailable: 503
+    }
   }
 }
 

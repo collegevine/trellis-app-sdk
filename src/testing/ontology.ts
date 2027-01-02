@@ -21,33 +21,36 @@ export interface OntologyOperations {
   queryOntology: FakeOperation<
     OntologyQuery,
     OntologyQueryResult,
+    | "bad_request"
     | "ontology_sql_error"
+    | "forbidden"
     | "ontology_forbidden"
     | "ontology_not_configured"
     | "ontology_provisioning"
     | "ontology_timeout"
     | "ontology_unavailable"
+    | "service_unavailable"
   >
   executeAction: FakeOperation<
     ExecuteActionRequest,
     ActionReceipt,
     | "bad_request"
-    | "unauthorized"
     | "forbidden"
     | "not_found"
     | "actions_error"
     | "actions_unavailable"
+    | "service_unavailable"
     | "actions_timeout"
   >
   evaluateFunction: FakeOperation<
     EvaluateFunctionRequest,
     FunctionEvaluation,
     | "bad_request"
-    | "unauthorized"
     | "forbidden"
     | "not_found"
     | "functions_error"
     | "functions_unavailable"
+    | "service_unavailable"
     | "functions_timeout"
   >
 }
@@ -64,11 +67,14 @@ export const ONTOLOGY_OPERATIONS: OperationSpecs<OntologyOperations> = {
       return compact({ dataSchema: data_schema, sql, maxRows: max_rows })
     },
     errors: {
+      bad_request: 400,
       ontology_sql_error: 400,
+      forbidden: 403,
       ontology_forbidden: 403,
       ontology_provisioning: 409,
       ontology_not_configured: 422,
       ontology_unavailable: 500,
+      service_unavailable: 503,
       ontology_timeout: 504
     }
   },
@@ -92,11 +98,11 @@ export const ONTOLOGY_OPERATIONS: OperationSpecs<OntologyOperations> = {
     },
     errors: {
       bad_request: 400,
-      unauthorized: 401,
       forbidden: 403,
       not_found: 404,
       actions_error: ENTERPRISE_ERROR_STATUSES,
       actions_unavailable: 500,
+      service_unavailable: 503,
       actions_timeout: 504
     }
   },
@@ -117,11 +123,11 @@ export const ONTOLOGY_OPERATIONS: OperationSpecs<OntologyOperations> = {
     },
     errors: {
       bad_request: 400,
-      unauthorized: 401,
       forbidden: 403,
       not_found: 404,
       functions_error: ENTERPRISE_ERROR_STATUSES,
       functions_unavailable: 500,
+      service_unavailable: 503,
       functions_timeout: 504
     }
   }
