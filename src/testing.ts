@@ -57,6 +57,9 @@ const COMMON_ERRORS: Record<CommonErrorCode, number> = { unauthorized: 401, inte
 // The status with which the relay refuses a request body over limit.
 const BODY_TOO_LARGE_HTTP_STATUS = 413
 
+// The platform hashes emails into SHA-256 digests in lowercase hex.
+const EMAIL_HASH_FORMAT = /^[0-9a-f]{64}$/
+
 // The relay in front of the Trellis API is a stock nginx, which sometimes
 // returns built-in error pages.
 const GATEWAY_REASONS: Record<GatewayStatus, string> = {
@@ -79,6 +82,15 @@ export interface FakeUser {
    * `emailHashes`, computed the way the platform computes them.
    */
   emails?: string[]
+
+  /**
+   * Hashes of more of the user's email addresses, for an app that recognizes
+   * particular people by the hashes of their addresses, so that the test
+   * doesn't need the addresses themselves. `getTrellisUser()` returns them in
+   * `emailHashes` after the hashes of `emails`. Each one has to be a SHA-256
+   * digest in lowercase hex, the way the platform hashes emails.
+   */
+  emailHashes?: string[]
 
   /**
    * Time when the user signed in. When not specified, defaults to the time
@@ -443,6 +455,13 @@ async function answer(
 
 // The session cookie that the SDK sets when `user` signs in.
 function sessionCookie(user: FakeUser): string {
+  const invalidHash = user.emailHashes?.find((hash) => !EMAIL_HASH_FORMAT.test(hash))
+  if (invalidHash !== undefined) {
+    throw new Error(
+      `Invalid user: emailHashes has "${invalidHash}", but the platform's email hashes are SHA-256 digests in lowercase hex.`
+    )
+  }
+
   const signedInAt = (user.signedInAt ?? new Date()).getTime()
   const session: SessionCookie = {
     accessToken: FAKE_ACCESS_TOKEN,
@@ -450,7 +469,7 @@ function sessionCookie(user: FakeUser): string {
     signedInAt,
     user: {
       name: user.name ?? null,
-      emailHashes: (user.emails ?? []).map(emailHash),
+      emailHashes: [...(user.emails ?? []).map(emailHash), ...(user.emailHashes ?? [])],
       subjectType: user.subjectType
     }
   }

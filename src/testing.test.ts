@@ -13,6 +13,7 @@ import {
 import { ROUNDTRIP_EXAMPLES } from "./testing/operations.js"
 
 const SCHOOL_USER = { subjectType: "school_user" } as const
+const MCGONAGALL_EMAIL_HASH = "379a4214053a9d3d892618f8317089122a56679e927c5c269258de476f5874cb"
 const MESSAGES: LlmMessage[] = [{ role: "user", content: "Who carries the Ring?" }]
 
 const RECEIPT: ActionReceipt = {
@@ -194,6 +195,27 @@ describe("runAs", () => {
       subjectType,
       signedInAt: expect.any(Date)
     })
+  })
+
+  it("returns the email hashes it is given after the hashes of the user's emails", () => {
+    const user = trellis.runAs(
+      { ...SCHOOL_USER, emails: ["hermione@hogwarts.example"], emailHashes: [MCGONAGALL_EMAIL_HASH] },
+      () => getTrellisUser()
+    )
+
+    expect(user?.emailHashes).toEqual([
+      createHash("sha256").update("hermione@hogwarts.example").digest("hex"),
+      MCGONAGALL_EMAIL_HASH
+    ])
+  })
+
+  it.each([
+    ["an email address", "minerva.mcgonagall@hogwarts.example"],
+    ["a digest in uppercase", MCGONAGALL_EMAIL_HASH.toUpperCase()]
+  ])("refuses %s as an email hash", (_, emailHash) => {
+    expect(() => trellis.runAs({ ...SCHOOL_USER, emailHashes: [emailHash] }, () => getTrellisUser())).toThrow(
+      `Invalid user: emailHashes has "${emailHash}", but the platform's email hashes are SHA-256 digests in lowercase hex.`
+    )
   })
 
   it("sign-in time is as explicitly specified, falling back to when runAs is called", () => {
